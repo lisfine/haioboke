@@ -458,6 +458,9 @@ const store = {
   set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 };
 
+/* ---------- 页面更新默认直链 ---------- */
+const DEF_UPD = 'https://ghproxy.net/https://raw.githubusercontent.com/lisfine/haioboke/main/index.html';
+
 /* ---------- 原生外壳（APK）桥接 ---------- */
 const NATIVE = (typeof Android !== 'undefined' && Android && Android.base) ? Android : null;
 const BASE = NATIVE ? NATIVE.base() : '';
@@ -954,8 +957,8 @@ function renderSet(){
   h += '<div class="set-item"><div><h4>清空待播队列</h4><p>共 ' + PLAYLIST.length + ' 集</p></div>' +
     '<button class="ghost" data-act="clear-plist">清空</button></div>';
   h += '<div class="set-item" style="display:block"><h4>页面更新（不用重装 APK）</h4>' +
-    '<p>把 index.html 传到 GitHub，这里填 jsDelivr 直链，点一下就能换上新版界面</p>' +
-    '<div class="upd-row"><input id="upd-url" type="url" spellcheck="false" placeholder="https://fastly.jsdelivr.net/gh/用户名/仓库@main/index.html" value="' + esc(store.get('hy.updurl', '')) + '">' +
+    '<p>把 index.html 传到 GitHub 仓库，这里填能直接打开的直链（国内用加速地址），点一下就能换上新版界面</p>' +
+    '<div class="upd-row"><input id="upd-url" type="url" spellcheck="false" placeholder="https://ghproxy.net/https://raw.githubusercontent.com/用户名/仓库/main/index.html" value="' + esc(store.get('hy.updurl', DEF_UPD)) + '">' +
     '<button class="ghost hot" data-act="upcheck">检查更新</button></div>' +
     '<p class="upd-note" id="upd-status">' + updateStatusText() + '</p>' +
     (NATIVE && NATIVE.hasUpdate() ? '<button class="ghost" data-act="upreset" style="margin-top:.6rem">恢复内置版本</button>' : '') +
@@ -995,7 +998,7 @@ async function checkUpdate(){
   const inp = $('#upd-url');
   const url = (inp ? inp.value : '').trim();
   const st = $('#upd-status');
-  if (!url) { toast('先填一下 jsDelivr 直链'); return; }
+  if (!url) { toast('先填一下更新直链'); return; }
   store.set('hy.updurl', url);
   if (st) st.textContent = '正在检查…';
   try {
