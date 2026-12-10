@@ -1385,7 +1385,13 @@ function setEp(ep, list, idx, startAt){
   }
   keepAwake();
   audio.play().then(() => { S.playing = true; delete errTried[ep.id]; refreshPlayerUI(); })
-    .catch(err => { S.playing = false; refreshPlayerUI(); toast('开始播放失败：' + (err.message || '请重试')); });
+    .catch(err => {
+      S.playing = false;
+      refreshPlayerUI();
+      /* 音源本身打不开的情况交给下面的 audio error 监听统一提示（中文、带原因）；
+         这里只处理浏览器自动播放拦截，别再冒一句英文报错。 */
+      if (!audio.error && err && err.name === 'NotAllowedError') toast('系统拦了自动播放，再点一下播放键');
+    });
   refreshPlayerUI();
   if (S.view === 'pod' || S.view === 'list') renderCurrent();
   /* 订阅页/播放列表里把「正在播」的行点亮，不整页重绘，避免滚动位置跳回顶部 */
