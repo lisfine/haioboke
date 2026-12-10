@@ -1120,11 +1120,17 @@ function renderSubs(){
   h += '<div class="subhd"><span>我的订阅</span><em>' + SUBS.length + ' 个</em></div>';
   SUBS.forEach(s => {
     const lat = CACHE.latest[s.id] || ((UPDC.pods[s.id] || {}).eps || [])[0];
-    h += '<div class="row" data-act="open" data-pod="' + esc(s.id) + '">' +
+    /* 整行点击 = 播放这一档最新一期；右侧chevron 才进节目详情。
+       以前整行是「打开节目」，只有那个小喇叭能播，手指在车机上很难点准。 */
+    const on = lat && S.cur && S.cur.id === lat.id;
+    h += '<div class="row' + (on ? ' on' : '') + '" data-act="' + (lat ? 'play-ep' : 'open') + '"' +
+      (lat ? ' data-id="' + esc(lat.id) + '"' : ' data-pod="' + esc(s.id) + '"') + '>' +
       '<img src="' + esc(s.cover) + '" alt="" loading="lazy">' +
       '<div style="min-width:0"><span class="row-t">' + esc(s.name) + '</span>' +
       '<span class="row-s" id="lat-' + esc(s.id) + '">' + (lat ? esc(fmtDate(lat.date) + ' · ' + lat.title) : esc(s.artist || '')) + '</span></div>' +
-      '<div class="row-r">' + (lat ? '<span class="icobtn play" data-act="play-ep" data-id="' + esc(lat.id) + '">' + SVG.play + '</span>' : '<span class="row-s">' + esc(s.genre || '') + '</span>') + '</div></div>';
+      '<div class="row-r">' + (lat ? '<span class="icobtn play">' + SVG.play + '</span>' : '<span class="row-s">' + esc(s.genre || '') + '</span>') +
+      '<span class="icobtn" data-act="open" data-pod="' + esc(s.id) + '" title="节目详情">' + SVG.right + '</span>' +
+      '</div></div>';
   });
   h += '</div>';
   viewEl.innerHTML = h;
@@ -1307,7 +1313,7 @@ function updateStatusText(){
   if (!NATIVE) return '网页版刷新即最新，无需此功能';
   const remote = NATIVE.hasUpdate();
   const t = store.get('hy.pagetime', 0);
-  return '当前：' + (remote ? '远程更新版' : '内置版 v1.6.5') +
+  return '当前：' + (remote ? '远程更新版' : '内置版 v1.6.6') +
     (t ? ' · 上次更新 ' + new Date(t).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
 }
 async function resolveUpd(url){
@@ -1378,10 +1384,14 @@ function setEp(ep, list, idx, startAt){
     touchHistory(ep);
   }
   keepAwake();
-  audio.play().then(() => { S.playing = true; refreshPlayerUI(); })
+  audio.play().then(() => { S.playing = true; delete errTried[ep.id]; refreshPlayerUI(); })
     .catch(err => { S.playing = false; refreshPlayerUI(); toast('开始播放失败：' + (err.message || '请重试')); });
   refreshPlayerUI();
   if (S.view === 'pod' || S.view === 'list') renderCurrent();
+  /* 订阅页/播放列表里把「正在播」的行点亮，不整页重绘，避免滚动位置跳回顶部 */
+  if (S.view === 'subs' || S.view === 'list') {
+    $$('.row[data-act="play-ep"]').forEach(r => r.classList.toggle('on', r.dataset.id === ep.id));
+  }
 }
 function togglePlay(){
   if (!S.cur) { toast('先在发现里选一期节目'); return; }
@@ -1460,7 +1470,8 @@ function restorePlayback(){
 /* 苹果的 episodeUrl 带签名，放久了会失效：按节目重新取一次这一集 */
 async function refetchAndPlay(ep, pos){
   pendingResume = false;
-  toast('音源过期，正在重新获取…');
+  if (!ep.pid) { toast('这一集取不到所属节目，没法重新解析音源'); return; }
+  toast('音源打不开，正在重新获取…');
   try {
     const d = await apiGet('https://itunes.apple.com/lookup?id=' + encodeURIComponent(ep.pid) + '&entity=podcastEpisode&limit=50&country=cn');
     const arr = (d.results || []).filter(x => x.kind === 'podcast-episode');
@@ -1473,7 +1484,7 @@ async function refetchAndPlay(ep, pos){
     audio.src = ep.audio;
     audio.load();
     audio.addEventListener('loadedmetadata', () => { if (pos > 2) audio.currentTime = pos; }, { once: true });
-    audio.play().then(() => { S.playing = true; refreshPlayerUI(); })
+    audio.play().then(() => { S.playing = true; delete errTried[ep.id]; refreshPlayerUI(); })
       .catch(() => toast('还是播不了，换个节目试试'));
   } catch (e) {
     toast('网络不通，稍后再试');
@@ -1654,10 +1665,13 @@ document.addEventListener('click', e => {
     let ep = null;
     if (act === 'resume') ep = HISTORY.find(x => x.id === id);
     else ep = findEp(id);
-    if (!ep) return;
+    if (!ep) { toast('找不到这一集，去节目页里点一下试试'); return; }
     if (!ep.audio) { toast('这一集没有公开音源'); return; }
-    const list = act === 'resume' ? null : S.eps;
-    const idx = list ? list.findIndex(x => x.id === ep.id) : null;
+    /* 只有这一集确实在当前节目列表里，才把它当作上下集队列；否则（订阅页、播放列表点进来的）
+       传 null，避免「下一集」跳到上一个节目的列表里去。 */
+    const inCur = S.eps.findIndex(x => x.id === ep.id);
+    const list = act === 'resume' || inCur < 0 ? null : S.eps;
+    const idx = list ? inCur : null;
     e.stopPropagation();
     closeFull();
     setEp(ep, list, idx);
@@ -1790,6 +1804,16 @@ function findEp(id){
     const f = CACHE.eps[k].eps.find(x => x.id === id);
     if (f) return f;
   }
+  /* 订阅页「最近 15 天更新」和「我的订阅」右侧那期来自 UPDC（trimEp 精简后持久化），
+     既不进 EPIDX 也不进 CACHE.eps，以前在这里直接 return null，点击就被无声吞掉。 */
+  for (const k in (UPDC.pods || {})) {
+    const f = ((UPDC.pods[k] || {}).eps || []).find(x => x.id === id);
+    if (f) return f;
+  }
+  for (const k in (CACHE.latest || {})) {
+    const f = CACHE.latest[k];
+    if (f && f.id === id) return f;
+  }
   return null;
 }
 
@@ -1828,21 +1852,23 @@ audio.addEventListener('ended', () => {
   if (S.autoNext) nextEp();
   else { S.playing = false; refreshPlayerUI(); }
 });
-let errOnce = false;
+const errTried = {};   // 每集只自动重取一次，防止被平台拦住时反复请求
 audio.addEventListener('error', () => {
-  if (!S.cur) return;
-  // 重进应用时的挂载失败多半是旧链接过期，重新取地址再播，不要直接跳集
-  if (pendingResume) {
-    const pos = PROGRESS[S.cur.id] || 0;
-    refetchAndPlay(S.cur, pos);
-    return;
-  }
-  if (errOnce) { errOnce = false; return; }
-  errOnce = true;
-  toast('这一集音源加载失败，已跳到下一集');
-  setTimeout(() => { nextEp(); errOnce = false; }, 1200);
+  const ep = S.cur;
+  if (!ep) return;
   S.playing = false;
   refreshPlayerUI();
+  const pos = PROGRESS[ep.id] || 0;
+  // 重进应用时的挂载失败多半是旧链接过期，重新取地址再播，不要直接跳集
+  if (pendingResume) { refetchAndPlay(ep, pos); return; }
+  if (errTried[ep.id]) {
+    /* 以前这里直接「已跳到下一集」，但订阅页/播放列表没有上下集队列，
+       跳集等于什么都不做，用户看到的就是「点了没反应」。现在明说原因。 */
+    toast('这一集音源被发布方拦了（多是喜马拉雅托管的节目），换一集试试');
+    return;
+  }
+  errTried[ep.id] = Date.now();
+  refetchAndPlay(ep, pos);
 });
 /* 退出前把进度和播放状态落盘，否则下次只能回到更早的存档点 */
 document.addEventListener('visibilitychange', () => { if (document.hidden) { saveProgress(); } });
