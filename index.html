@@ -1307,7 +1307,7 @@ function updateStatusText(){
   if (!NATIVE) return '网页版刷新即最新，无需此功能';
   const remote = NATIVE.hasUpdate();
   const t = store.get('hy.pagetime', 0);
-  return '当前：' + (remote ? '远程更新版' : '内置版 v1.6.4') +
+  return '当前：' + (remote ? '远程更新版' : '内置版 v1.6.5') +
     (t ? ' · 上次更新 ' + new Date(t).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
 }
 async function resolveUpd(url){
@@ -1360,7 +1360,9 @@ async function checkUpdate(){
 function setEp(ep, list, idx, startAt){
   if (!ep || !ep.audio) { toast('这一集没有可用音源'); return; }
   if (/\.m3u8(\?|$)/i.test(ep.audio)) { toast('该节目使用 HLS 音源，浏览器暂不支持'); return; }
-  const same = S.cur && S.cur.id === ep.id;
+  /* 同一集但 audio 还没有 src（重进应用时 S.cur 来自历史，src 是空的），
+     也必须重新挂载音源，否则 play() 打在空 source 上直接失败。 */
+  const same = S.cur && S.cur.id === ep.id && !!audio.getAttribute('src');
   S.cur = ep;
   if (list) { S.list = list; S.li = idx == null ? list.findIndex(x => x.id === ep.id) : idx; }
   if (!same) {
@@ -1428,6 +1430,53 @@ function jump(sec){
   if (!S.cur) return;
   audio.currentTime = Math.max(0, Math.min((audio.duration || 0) || 1e9, audio.currentTime + sec));
   toast((sec > 0 ? '快进 ' : '快退 ') + Math.abs(sec) + ' 秒');
+}
+
+/* 重进应用时接上次那一集：定到上次听的位置，上次在播就继续播 */
+let pendingResume = false;
+function restorePlayback(){
+  const ep = HISTORY[0];
+  if (!ep || !ep.audio) return;
+  S.cur = ep;
+  const saved = PROGRESS[ep.id] || 0;
+  const nearEnd = ep.dur && saved > ep.dur - 20;
+  const pos = nearEnd ? 0 : saved;
+  pendingResume = true;
+  audio.preload = 'metadata';   // 只取头部信息，几 KB，能把进度条定到上次的位置
+  audio.src = dlUrl(ep) || ep.audio;
+  audio.playbackRate = S.speed;
+  audio.load();
+  audio.addEventListener('loadedmetadata', () => {
+    if (pos > 2) audio.currentTime = pos;
+    pendingResume = false;
+  }, { once: true });
+  refreshPlayerUI();
+  if (store.get('hy.playing', 0) === 1) {
+    audio.play().then(() => { S.playing = true; refreshPlayerUI(); })
+      .catch(() => { refetchAndPlay(ep, pos); });
+  }
+}
+
+/* 苹果的 episodeUrl 带签名，放久了会失效：按节目重新取一次这一集 */
+async function refetchAndPlay(ep, pos){
+  pendingResume = false;
+  toast('音源过期，正在重新获取…');
+  try {
+    const d = await apiGet('https://itunes.apple.com/lookup?id=' + encodeURIComponent(ep.pid) + '&entity=podcastEpisode&limit=50&country=cn');
+    const arr = (d.results || []).filter(x => x.kind === 'podcast-episode');
+    const hit = arr.find(x => String(x.trackId) === String(ep.id));
+    if (!hit || !hit.episodeUrl) { toast('这一集暂时取不到音源'); return; }
+    ep.audio = hit.episodeUrl;
+    EPIDX[ep.id] = ep;
+    store.set('hy.history', HISTORY);
+    audio.src = ep.audio;
+    audio.load();
+    audio.addEventListener('loadedmetadata', () => { if (pos > 2) audio.currentTime = pos; }, { once: true });
+    audio.play().then(() => { S.playing = true; refreshPlayerUI(); })
+      .catch(() => toast('还是播不了，换个节目试试'));
+  } catch (e) {
+    toast('网络不通，稍后再试');
+  }
 }
 
 /* 历史与进度 */
@@ -1764,8 +1813,8 @@ document.addEventListener('pointerup', () => { seekEl = null; });
 document.addEventListener('pointercancel', () => { seekEl = null; });
 
 /* ---------- 音频事件 ---------- */
-audio.addEventListener('play', () => { S.playing = true; audio.playbackRate = S.speed; refreshPlayerUI(); });
-audio.addEventListener('pause', () => { S.playing = false; saveProgress(); refreshPlayerUI(); });
+audio.addEventListener('play', () => { S.playing = true; audio.playbackRate = S.speed; if (audio.preload !== 'none') audio.preload = 'none'; store.set('hy.playing', 1); refreshPlayerUI(); });
+audio.addEventListener('pause', () => { S.playing = false; saveProgress(); store.set('hy.playing', 0); refreshPlayerUI(); });
 audio.addEventListener('timeupdate', syncProgress);
 audio.addEventListener('loadedmetadata', syncProgress);
 let lastSave = 0;
@@ -1781,6 +1830,12 @@ audio.addEventListener('ended', () => {
 let errOnce = false;
 audio.addEventListener('error', () => {
   if (!S.cur) return;
+  // 重进应用时的挂载失败多半是旧链接过期，重新取地址再播，不要直接跳集
+  if (pendingResume) {
+    const pos = PROGRESS[S.cur.id] || 0;
+    refetchAndPlay(S.cur, pos);
+    return;
+  }
   if (errOnce) { errOnce = false; return; }
   errOnce = true;
   toast('这一集音源加载失败，已跳到下一集');
@@ -1788,6 +1843,9 @@ audio.addEventListener('error', () => {
   S.playing = false;
   refreshPlayerUI();
 });
+/* 退出前把进度和播放状态落盘，否则下次只能回到更早的存档点 */
+document.addEventListener('visibilitychange', () => { if (document.hidden) { saveProgress(); } });
+window.addEventListener('pagehide', () => { saveProgress(); });
 
 /* ---------- 定时关闭 ---------- */
 setInterval(() => {
@@ -1853,10 +1911,7 @@ window.appBack = function(){
 
   renderDiscover();
   if (NATIVE) NATIVE.pageReady();
-  if (HISTORY.length) {
-    S.cur = HISTORY[0];
-    refreshPlayerUI();
-  }
+  if (HISTORY.length) restorePlayback();
 })();
 </script>
 </body>
