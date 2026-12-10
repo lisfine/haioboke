@@ -21,7 +21,8 @@ body.light{
   --shadow:0 10px 26px rgba(20,25,40,.10); --accent-soft:rgba(255,92,51,.12);
 }
 *,*::before,*::after{box-sizing:border-box}
-html{font-size:clamp(12px,1.85vh,19px);-webkit-text-size-adjust:100%}
+/* 先给一个固定值兜底：老 WebView 不认 clamp()，整条声明会被丢弃，字号会退回 16px 默认值 */
+html{font-size:16px;font-size:clamp(12px,1.85vh,19px);-webkit-text-size-adjust:100%}
 body{
   margin:0;height:100vh;overflow:hidden;background:var(--bg);color:var(--txt);
   font-family:system-ui,-apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;
@@ -153,9 +154,11 @@ body.light #stage{background:radial-gradient(130% 90% at 0% 0%,#fdf3ef 0%,var(--
 .icobtn.play svg{width:1rem;height:1rem}
 
 /* ========== 播客详情 ========== */
-.pod{display:grid;grid-template-columns:clamp(8rem, 42vh, 19rem) 1fr;gap:clamp(1rem, 2.2vh, 1.8rem);padding:0 1.6rem 2rem;align-items:start}
+/* 左栏宽度用固定 rem + 媒体查询，不用 clamp()：老 WebView 认不出 clamp 会整条作废，
+   结果退化成单列，封面撑满整屏（车机上就是这个表现）。 */
+.pod{display:grid;grid-template-columns:17rem minmax(0,1fr);gap:1.4rem;padding:0 1.6rem 2rem;align-items:start}
 .pod-side{position:sticky;top:.5rem;padding-top:.4rem}
-.pod-cover{width:100%;aspect-ratio:1;border-radius:16px;overflow:hidden;background:var(--panel2);box-shadow:var(--shadow)}
+.pod-cover{width:17rem;max-width:100%;height:17rem;max-height:44vh;border-radius:16px;overflow:hidden;background:var(--panel2);box-shadow:var(--shadow)}
 .pod-cover img{width:100%;height:100%;object-fit:cover}
 .pod-name{font-size:1.25rem;font-weight:700;margin:.9rem 0 .3rem;line-height:1.35}
 .pod-artist{font-size:.8rem;color:var(--sub)}
@@ -180,6 +183,10 @@ body.light #stage{background:radial-gradient(130% 90% at 0% 0%,#fdf3ef 0%,var(--
 .more{font-size:.72rem;color:var(--accent);margin-top:.3rem}
 .pod-main{min-width:0}
 /* 矮屏（车机横屏常见 CSS 视口 360~520px 高）压缩详情页左栏，保证按钮不被挤出屏幕 */
+@media (max-height:620px){
+  .pod{grid-template-columns:12.5rem minmax(0,1fr);gap:1rem;padding:0 1rem 1rem}
+  .pod-cover{width:12.5rem;height:12.5rem}
+}
 @media (max-height:520px){
   .pod{padding:0 1rem 1rem}
   .pod-name{font-size:1.02rem;margin:.5rem 0 .18rem;line-height:1.3}
@@ -192,7 +199,8 @@ body.light #stage{background:radial-gradient(130% 90% at 0% 0%,#fdf3ef 0%,var(--
   .more{display:none}
 }
 @media (max-height:430px){
-  .pod{grid-template-columns:clamp(6rem, 27vh, 19rem) 1fr}
+  .pod{grid-template-columns:10rem minmax(0,1fr)}
+  .pod-cover{width:10rem;height:10rem}
   .pod-name{font-size:.95rem}
 }
 .subhd{display:flex;align-items:center;justify-content:space-between;padding:.6rem .9rem .5rem}
@@ -309,16 +317,17 @@ body.light #full{background:radial-gradient(120% 100% at 10% 0%,#fff1eb 0%,var(-
 .fp{display:grid;grid-template-columns:minmax(20rem,.95fr) 1.05fr;gap:2.2rem;height:100%;padding:1.6rem 2rem 1.6rem}
 .fp-left{display:flex;flex-direction:column;justify-content:center;align-items:center;min-width:0}
 .fp-cover{
-  width:min(19rem,42vh);aspect-ratio:1;border-radius:18px;overflow:hidden;background:var(--panel2);
+  width:19rem;height:19rem;max-height:42vh;border-radius:18px;overflow:hidden;background:var(--panel2);
   box-shadow:0 24px 60px rgba(0,0,0,.55);flex:0 0 auto;
 }
+@media (max-height:560px){ .fp-cover{width:13rem;height:13rem} }
 .fp-cover img{width:100%;height:100%;object-fit:cover}
 .fp-title{
   margin:1.1rem 0 .25rem;font-size:1.1rem;font-weight:600;text-align:center;line-height:1.4;
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-width:26rem;
 }
 .fp-sub{font-size:.74rem;color:var(--sub);text-align:center;margin-bottom:.6rem}
-.fp-prog{width:min(26rem,90%);display:flex;flex-direction:column;gap:.1rem}
+.fp-prog{width:90%;max-width:26rem;display:flex;flex-direction:column;gap:.1rem}
 .fp-times{display:flex;justify-content:space-between;font-size:.72rem;color:var(--dim);font-variant-numeric:tabular-nums}
 .fp-ctrl{display:flex;align-items:center;justify-content:center;gap:.9rem;margin-top:.7rem}
 .cbtn{
@@ -1290,6 +1299,7 @@ function renderSet(){
     if (!NATIVE) return '当前版本不支持离线缓存';
     return c.n ? '已缓存 ' + c.n + ' 集，占用 ' + c.mb.toFixed(1) + ' MB，无网也能播' : '还没有缓存；在单集右侧点下载图标即可存到车机';
   })() + '</p></div>' + (NATIVE && dlCount().n ? '<button class="ghost" data-act="dlclear">清空</button>' : '') + '</div>';
+  h += '<div class="set-item" style="display:block"><h4>运行环境</h4><p id="diag-text">' + diagText() + '</p></div>';
   h += '<div class="set-item" style="display:block"><h4>关于音源</h4><p>本应用是车机端播客客户端原型，节目目录与单集音频均来自 Apple Podcasts 公开目录（iTunes 公开接口），版权归各节目与主播所有；仅提供播放，不下载、不修改音频。</p></div>';
   h += '<div class="set-item" style="display:block"><h4>车机使用提示</h4><p>音量请用方向盘/中控实体键控制，驾驶中请勿操作屏幕。APK 版已常驻屏幕常亮。</p></div>';
   h += '</div>';
@@ -1302,6 +1312,19 @@ function sleepText(){
   const left = Math.max(0, Math.round((S.sleepEnd - Date.now()) / 60000));
   return '剩余约 ' + left + ' 分钟后暂停';
 }
+/* 车机上排版出问题时，这一行能直接看出屏幕/视口/WebView 版本，省得靠猜 */
+function diagText(){
+  const ua = navigator.userAgent || '';
+  const cr = (ua.match(/Chrome\/([\d.]+)/) || [])[1] || '—';
+  const wv = /; wv\)/.test(ua) ? ' WebView' : '';
+  const sw = (window.screen && window.screen.width) || 0;
+  const sh = (window.screen && window.screen.height) || 0;
+  const dpr = window.devicePixelRatio || 1;
+  let apk = '';
+  try { if (NATIVE) apk = ' · APK ' + NATIVE.version(); } catch (e) {}
+  return '屏幕 ' + sw + '×' + sh + ' @' + (Math.round(dpr * 100) / 100) + ' · 视口 ' +
+    window.innerWidth + '×' + window.innerHeight + ' · Chrome ' + cr + wv + apk;
+}
 
 /* ---------- 页面远程更新（GitHub + jsDelivr） ---------- */
 function pageHash(s){
@@ -1313,7 +1336,7 @@ function updateStatusText(){
   if (!NATIVE) return '网页版刷新即最新，无需此功能';
   const remote = NATIVE.hasUpdate();
   const t = store.get('hy.pagetime', 0);
-  return '当前：' + (remote ? '远程更新版' : '内置版 v1.6.6') +
+  return '当前：' + (remote ? '远程更新版' : '内置版 v1.6.7') +
     (t ? ' · 上次更新 ' + new Date(t).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
 }
 async function resolveUpd(url){
