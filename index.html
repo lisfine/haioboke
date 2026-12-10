@@ -1319,14 +1319,63 @@ async function doSearch(q){
 }
 
 /* =========================================================
+   主题：自动 / 浅色 / 深色
+   自动 = 按本地日出日落切换（北纬 33° 一带的时间表，北京时间）：天亮转浅色，
+   日落转深色；每 30 秒核一次，跨过时间点当场换，不需要动车机系统设置。
+   ========================================================= */
+const SUN = {
+  1: [435, 1045], 2: [415, 1080], 3: [380, 1105], 4: [340, 1130],
+  5: [310, 1155], 6: [300, 1165], 7: [310, 1160], 8: [330, 1135],
+  9: [355, 1095], 10: [380, 1055], 11: [405, 1030], 12: [425, 1025]
+};
+let THEME = store.get('hy.theme', null);
+if (THEME !== 'auto' && THEME !== 'light' && THEME !== 'dark') {
+  THEME = store.get('hy.light', false) ? 'light' : 'auto';
+}
+function sunOf(d){ const r = SUN[d.getMonth() + 1]; return { rise: r[0], set: r[1] }; }
+function hhmm(min){
+  return String(Math.floor(min / 60) % 24).padStart(2, '0') + ':' + String(Math.round(min % 60)).padStart(2, '0');
+}
+function themeNow(d){
+  if (THEME !== 'auto') return THEME;
+  d = d || new Date();
+  const s = sunOf(d), cur = d.getHours() * 60 + d.getMinutes();
+  return (cur >= s.rise && cur < s.set) ? 'light' : 'dark';
+}
+function applyTheme(){
+  const t = themeNow();
+  document.body.classList.toggle('light', t === 'light');
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', t === 'light' ? '#f5f6f9' : '#0a0b0e');
+}
+function themeText(){
+  if (THEME === 'light') return { label: '浅色', text: '固定浅色，不跟随时间' };
+  if (THEME === 'dark') return { label: '深色', text: '固定深色，不跟随时间' };
+  const d = new Date(), s = sunOf(d), cur = d.getHours() * 60 + d.getMinutes();
+  const light = cur >= s.rise && cur < s.set;
+  return {
+    label: '自动',
+    text: '现在' + (light ? '浅色' : '深色') + '，' +
+      hhmm(light ? s.set : s.rise) + ' 切' + (light ? '深色' : '浅色') + ' · 按本地日出日落'
+  };
+}
+function tickTheme(){
+  const cur = document.body.classList.contains('light') ? 'light' : 'dark';
+  if (themeNow() === cur) return;
+  applyTheme();
+  if (S.view === 'set') renderSet();
+}
+
+/* =========================================================
    六、设置
    ========================================================= */
 function renderSet(){
   $$('.navbtn').forEach(b => b.classList.toggle('on', b.dataset.view === 'set'));
-  const light = document.body.classList.contains('light');
+  const th = themeText();
   let h = head('设置', '车机适配与偏好');
   h += '<div class="set">';
-  h += '<div class="set-item"><div><h4>浅色主题</h4><p>白天行驶时更清晰；夜间建议保持深色</p></div><div class="sw' + (light ? ' on' : '') + '" data-act="theme"></div></div>';
+  h += '<div class="set-item"><div><h4>主题</h4><p>' + th.text + '</p></div>' +
+    '<button class="ghost" data-act="theme">' + th.label + '</button></div>';
   h += '<div class="set-item"><div><h4>自动连播</h4><p>一集播完自动播放下一集</p></div><div class="sw' + (S.autoNext ? ' on' : '') + '" data-act="autonext"></div></div>';
   h += '<div class="set-item"><div><h4>节目数据缓存</h4><p>当前 ' + ttlText() + '；过期后先显示上次结果，再静默刷新</p></div>' +
     '<button class="ghost" data-act="ttl">切换</button></div>';
@@ -1386,7 +1435,7 @@ function updateStatusText(){
   if (!NATIVE) return '网页版刷新即最新，无需此功能';
   const remote = NATIVE.hasUpdate();
   const t = store.get('hy.pagetime', 0);
-  return '当前：' + (remote ? '远程更新版' : '内置版 v1.6.1') +
+  return '当前：' + (remote ? '远程更新版' : '内置版 v1.6.2') +
     (t ? ' · 上次更新 ' + new Date(t).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
 }
 async function resolveUpd(url){
@@ -1787,8 +1836,10 @@ document.addEventListener('click', e => {
     return;
   }
   if (act === 'theme') {
-    document.body.classList.toggle('light');
-    store.set('hy.light', document.body.classList.contains('light'));
+    THEME = THEME === 'auto' ? 'light' : (THEME === 'light' ? 'dark' : 'auto');
+    store.set('hy.theme', THEME);
+    store.set('hy.light', THEME === 'light');
+    applyTheme();
     renderSet();
     return;
   }
@@ -1931,7 +1982,10 @@ window.appBack = function(){
 };
 
 (function boot(){
-  if (store.get('hy.light', false)) document.body.classList.add('light');
+  if (!store.get('hy.theme', null)) store.set('hy.theme', THEME);
+  applyTheme();
+  setInterval(tickTheme, 30000);
+  document.addEventListener('visibilitychange', function(){ if (!document.hidden) tickTheme(); });
   refreshDL();
   if (NATIVE) setInterval(refreshDL, 10000);
 
