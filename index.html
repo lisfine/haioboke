@@ -241,7 +241,6 @@ body.light #stage{background:radial-gradient(130% 90% at 0% 0%,#fdf3ef 0%,var(--
 }
 .upd-row input:focus{border-color:var(--accent)}
 .upd-note{font-size:.68rem;color:var(--sub);margin:.55rem 0 0;line-height:1.6}
-.sync-row{display:flex;align-items:center;justify-content:space-between;gap:1rem;margin-top:.7rem;font-size:.74rem;color:var(--sub);line-height:1.5}
 .picks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.8rem}
 .pick{position:relative;display:flex;align-items:center;gap:.7rem;padding:.6rem;border-radius:1rem;background:var(--panel2);border:1px solid var(--line);text-align:left;min-width:0;transition:.15s}
 .pick:hover{border-color:rgba(255,92,56,.45)}
@@ -866,157 +865,6 @@ let HISTORY = store.get('hy.history', []);
 let PLAYLIST = store.get('hy.plist', []);
 let PROGRESS = store.get('hy.prog', {});
 
-/* =========================================================
-   同步：订阅 / 收听历史 / 单集进度 → 坚果云 WebDAV
-   浏览器直连 dav.jianguoyun.com 没有 CORS 响应头，fetch 会被拦，
-   所以请求交给 APK 原生发出（Bridge.dav），页面只等回调。
-   ========================================================= */
-const DEF_SYNC = {
-  on: false, user: '', pass: '',
-  base: 'https://dav.jianguoyun.com/dav',
-  path: '/haioboke/sync.json',
-  lastAt: 0, lastMsg: ''
-};
-const PRESET = /*PRESET*/{};
-let SYNC = Object.assign({}, DEF_SYNC, PRESET, store.get('hy.sync', {}));
-if (!SYNC.user && PRESET.user) SYNC.user = PRESET.user;
-if (!SYNC.pass && PRESET.pass) SYNC.pass = PRESET.pass;
-if (!store.get('hy.sync', null) && SYNC.user && SYNC.pass) SYNC.on = true;
-/* 内置页里的账号要落到 localStorage：页面被远程更新换掉后（远端页面没有 PRESET），
-   靠这一份本地副本继续登录，不至于每次更新完都要重新填一次。 */
-if (SYNC.user && SYNC.pass) {
-  const saved = store.get('hy.sync', null) || {};
-  if (!saved.user || !saved.pass) saveSync();
-}
-let SUBSDEL = store.get('hy.subsdel', {});
-function saveSync(){ store.set('hy.sync', SYNC); }
-function syncReady(){ return !!(NATIVE && NATIVE.dav && SYNC.user && SYNC.pass); }
-function syncUrl(){
-  const p = SYNC.path.charAt(0) === '/' ? SYNC.path : '/' + SYNC.path;
-  return String(SYNC.base || DEF_SYNC.base).replace(/\/+$/, '') + p;
-}
-function syncDir(){
-  const u = syncUrl();
-  return u.slice(0, u.lastIndexOf('/') + 1);
-}
-
-let davSeq = 0;
-const davWait = {};
-window.__dav = function(id, res){
-  const f = davWait[id];
-  if (f) { delete davWait[id]; f(res); }
-};
-function davReq(method, url, body){
-  return new Promise((resolve, reject) => {
-    if (!NATIVE || !NATIVE.dav) { reject(new Error('这个版本不支持同步，请装新版 APK')); return; }
-    const rid = 'r' + (++davSeq);
-    davWait[rid] = resolve;
-    setTimeout(() => {
-      if (davWait[rid]) { delete davWait[rid]; reject(new Error('请求超时')); }
-    }, 30000);
-    try { NATIVE.dav(rid, url, method, SYNC.user, SYNC.pass, body || ''); }
-    catch (e) { delete davWait[rid]; reject(e); }
-  });
-}
-
-function syncPayload(){
-  return { v: 1, at: Date.now(), subs: SUBS, subsDel: SUBSDEL, hist: HISTORY.slice(0, 40), prog: PROGRESS };
-}
-
-/* 双向合并：订阅取并集（带取消墓碑）、历史按 id 并集、进度取较靠后的位置 */
-function mergeSync(r){
-  const stat = { subs: 0, hist: 0, prog: 0 };
-  if (!r || typeof r !== 'object') return stat;
-
-  const del = Object.assign({}, r.subsDel || {});
-  Object.keys(SUBSDEL).forEach(k => { del[k] = Math.max(del[k] || 0, SUBSDEL[k] || 0); });
-
-  const smap = {}, sorder = [];
-  SUBS.forEach(s => { if (s && s.id) { smap[s.id] = s; sorder.push(s.id); } });
-  (r.subs || []).forEach(s => {
-    if (!s || !s.id) return;
-    if (!smap[s.id]) { smap[s.id] = s; sorder.push(s.id); stat.subs++; }
-    else if ((s.t || 0) > (smap[s.id].t || 0)) smap[s.id] = Object.assign({}, smap[s.id], s);
-  });
-  SUBS = sorder.map(id => smap[id]).filter(s => s && !(del[s.id] && del[s.id] >= (s.t || 0)));
-
-  const hmap = {}, horder = [];
-  HISTORY.forEach(e => { if (e && e.id) { hmap[e.id] = e; horder.push(e.id); } });
-  (r.hist || []).forEach(e => {
-    if (!e || !e.id) return;
-    if (!hmap[e.id]) { hmap[e.id] = e; horder.push(e.id); stat.hist++; }
-    else if ((e.at || 0) > (hmap[e.id].at || 0)) hmap[e.id] = Object.assign({}, hmap[e.id], e);
-  });
-  HISTORY = horder.map(k => hmap[k]).filter(Boolean).slice(0, 40);
-
-  if (r.prog && typeof r.prog === 'object') {
-    Object.keys(r.prog).forEach(k => {
-      const v = Math.max(0, parseInt(r.prog[k], 10) || 0);
-      if (v > (PROGRESS[k] || 0)) { PROGRESS[k] = v; stat.prog++; }
-    });
-  }
-
-  store.set('hy.subsdel', del);
-  SUBSDEL = del;
-  store.set('hy.subs', SUBS);
-  store.set('hy.history', HISTORY);
-  store.set('hy.prog', PROGRESS);
-  return stat;
-}
-
-let syncBusy = false;
-async function syncNow(userInitiated){
-  if (!syncReady()) {
-    SYNC.lastMsg = '先填坚果云账号和应用密码';
-    saveSync();
-    if (userInitiated) { const el = $('#sync-status'); if (el) el.textContent = SYNC.lastMsg; }
-    return 'noauth';
-  }
-  const setSt = txt => { const el = $('#sync-status'); if (el) el.textContent = txt; };
-  if (userInitiated) setSt('正在连接坚果云…');
-  try {
-    const mk = await davReq('MKCOL', syncDir(), '');
-    if (mk && mk.code === 401) throw new Error('账号或应用密码不对（应用密码不是登录密码）');
-    if (mk && mk.code === -1) throw new Error(mk.err || '网络不通');
-    const g = await davReq('GET', syncUrl(), '');
-    if (g && g.code === 401) throw new Error('账号或应用密码不对（应用密码不是登录密码）');
-    if (g && g.code === -1) throw new Error(g.err || '网络不通');
-    let remote = null;
-    if (g && g.code === 200 && g.body) {
-      try { remote = JSON.parse(g.body); } catch (e) { remote = null; }
-    }
-    const stat = mergeSync(remote);
-    const put = await davReq('PUT', syncUrl(), JSON.stringify(syncPayload()));
-    if (!put || put.code < 200 || put.code >= 300) {
-      if (put && put.code === 401) throw new Error('账号或应用密码不对');
-      throw new Error('上传失败 HTTP ' + ((put && put.code) || '?'));
-    }
-    SYNC.lastAt = Date.now();
-    SYNC.lastMsg = '上次同步 ' + new Date(SYNC.lastAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) +
-      ' · 新增 ' + stat.subs + ' 个订阅 / ' + stat.hist + ' 条历史';
-    saveSync();
-    if (userInitiated) { setSt(SYNC.lastMsg); toast('同步完成'); }
-    if (S.view === 'subs' || S.view === 'set') { if (userInitiated) renderSet(); }
-    return stat;
-  } catch (e) {
-    SYNC.lastMsg = '同步失败：' + (e.message || e);
-    saveSync();
-    if (userInitiated) { setSt(SYNC.lastMsg); toast(SYNC.lastMsg); }
-    return 'error';
-  }
-}
-
-let syncTimer = null;
-function scheduleSync(delay){
-  if (!SYNC.on || !syncReady()) return;
-  clearTimeout(syncTimer);
-  syncTimer = setTimeout(async () => {
-    if (syncBusy) return;
-    syncBusy = true;
-    try { await syncNow(false); } finally { syncBusy = false; }
-  }, delay == null ? 6000 : delay);
-}
-
 const audio = $('#audio');
 const viewEl = $('#view');
 const barEl = $('#bar');
@@ -1387,16 +1235,7 @@ function renderSet(){
     '<button class="ghost" data-act="clear-hist">清空</button></div>';
   h += '<div class="set-item"><div><h4>清空待播队列</h4><p>共 ' + PLAYLIST.length + ' 集</p></div>' +
     '<button class="ghost" data-act="clear-plist">清空</button></div>';
-  h += '<div class="set-item" style="display:block"><h4>订阅与历史同步（坚果云）</h4>' +
-    '<p>订阅、收听历史、各集进度双向合并成一个 json，文件会出现在坚果云「我的坚果云 / haioboke / sync.json」。密码填「应用密码」：坚果云网页版 → 账户信息 → 安全选项 → 添加应用密码，不要填登录密码</p>' +
-    '<div class="sync-row"><span>自动同步（启动时拉取，改动后自动上传）</span><div class="sw' + (SYNC.on ? ' on' : '') + '" data-act="sync-toggle"></div></div>' +
-    '<div class="upd-row"><input id="sync-user" type="text" spellcheck="false" placeholder="坚果云账号（登录邮箱）" value="' + esc(SYNC.user) + '"></div>' +
-    '<div class="upd-row"><input id="sync-pass" type="password" spellcheck="false" placeholder="应用密码（不是登录密码）" value="' + esc(SYNC.pass) + '"></div>' +
-    '<div class="upd-row"><input id="sync-path" type="text" spellcheck="false" placeholder="/haioboke/sync.json" value="' + esc(SYNC.path) + '">' +
-    '<button class="ghost hot" data-act="sync-now">立即同步</button></div>' +
-    '<p class="upd-note" id="sync-status">' + esc(SYNC.lastMsg || (syncReady() ? '还没同步过' : '填好账号和应用密码后点「立即同步」')) + '</p>' +
-    '</div>';
-  h += '<div class="set-item" style="display:block"><h4>页面更新（不用重装 APK）</h4>' +
+    h += '<div class="set-item" style="display:block"><h4>页面更新（不用重装 APK）</h4>' +
     '<p>把 index.html 传到 GitHub 仓库，这里填能直接打开的直链。地址里的 {sha} 会在检查时自动换成最新提交号，这样镜像不会给你旧缓存</p>' +
     '<div class="upd-row"><input id="upd-url" type="url" spellcheck="false" placeholder="https://ghproxy.net/https://raw.githubusercontent.com/用户名/仓库/{sha}/index.html" value="' + esc(store.get('hy.updurl', DEF_UPD)) + '">' +
     '<button class="ghost hot" data-act="upcheck">检查更新</button></div>' +
@@ -1414,10 +1253,6 @@ function renderSet(){
   viewEl.innerHTML = h;
   const u = $('#upd-url');
   if (u) u.addEventListener('input', () => store.set('hy.updurl', u.value));
-  const su = $('#sync-user'), sp = $('#sync-pass'), spt = $('#sync-path');
-  if (su) su.addEventListener('input', () => { SYNC.user = su.value.trim(); saveSync(); });
-  if (sp) sp.addEventListener('input', () => { SYNC.pass = sp.value.trim(); saveSync(); });
-  if (spt) spt.addEventListener('input', () => { SYNC.path = spt.value.trim() || DEF_SYNC.path; saveSync(); });
 }
 function sleepText(){
   if (!S.sleepEnd) return '关闭';
@@ -1435,7 +1270,7 @@ function updateStatusText(){
   if (!NATIVE) return '网页版刷新即最新，无需此功能';
   const remote = NATIVE.hasUpdate();
   const t = store.get('hy.pagetime', 0);
-  return '当前：' + (remote ? '远程更新版' : '内置版 v1.6.2') +
+  return '当前：' + (remote ? '远程更新版' : '内置版 v1.6.3') +
     (t ? ' · 上次更新 ' + new Date(t).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
 }
 async function resolveUpd(url){
@@ -1470,14 +1305,7 @@ async function checkUpdate(){
       return;
     }
     if (!NATIVE) { if (st) st.textContent = '网页版无需更新'; return; }
-    // 远端页面里 PRESET 是空占位；把本机在用的账号写进去再存，页面换新了同步也不掉线
-    let page = txt;
-    const cu = SYNC.user || (PRESET && PRESET.user) || '';
-    const cp = SYNC.pass || (PRESET && PRESET.pass) || '';
-    if (cu && cp && page.indexOf('/*PRESET*/{}') >= 0) {
-      page = page.replace('/*PRESET*/{}', '/*PRESET*/' + JSON.stringify({ user: cu, pass: cp }));
-    }
-    const r = NATIVE.savePage(page);
+    const r = NATIVE.savePage(txt);
     if (String(r).indexOf('ok') !== 0) throw new Error('写入失败');
     store.set('hy.pagehash', h);
     store.set('hy.pagetime', Date.now());
@@ -1572,7 +1400,6 @@ function touchHistory(ep){
   HISTORY.unshift(ep);
   if (HISTORY.length > 40) HISTORY.length = 40;
   store.set('hy.history', HISTORY);
-  scheduleSync(8000);
 }
 function saveProgress(){
   if (!S.cur || !audio.duration) return;
@@ -1718,18 +1545,13 @@ document.addEventListener('click', e => {
     const i = SUBS.findIndex(s => s.id === p.id);
     if (i >= 0) {
       SUBS.splice(i, 1);
-      SUBSDEL[p.id] = Date.now();
-      store.set('hy.subsdel', SUBSDEL);
       toast('已取消订阅');
     }
     else {
-      delete SUBSDEL[p.id];
-      store.set('hy.subsdel', SUBSDEL);
       SUBS.unshift({ id: p.id, name: p.name, artist: p.artist, cover: p.cover, genre: p.genre, t: Date.now() });
       toast('已订阅，去「订阅」看更新');
     }
     store.set('hy.subs', SUBS);
-    scheduleSync(4000);
     renderPod();
     return;
   }
@@ -1812,16 +1634,6 @@ document.addEventListener('click', e => {
     setEp(S.eps[0], S.eps, 0);
     return;
   }
-  if (act === 'sync-toggle') {
-    if (!SYNC.on && !syncReady()) { toast('先填坚果云账号和应用密码'); return; }
-    SYNC.on = !SYNC.on;
-    saveSync();
-    renderSet();
-    toast(SYNC.on ? '已开启自动同步' : '已关闭自动同步');
-    if (SYNC.on) syncNow(false);
-    return;
-  }
-  if (act === 'sync-now') { syncNow(true); return; }
   if (act === 'clear-hist') {
     HISTORY = []; PROGRESS = {};
     store.set('hy.history', HISTORY); store.set('hy.prog', PROGRESS);
@@ -2008,7 +1820,6 @@ window.appBack = function(){
     S.cur = HISTORY[0];
     refreshPlayerUI();
   }
-  if (SYNC.on && syncReady()) setTimeout(() => syncNow(false), 2500);
 })();
 </script>
 </body>
