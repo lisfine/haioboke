@@ -882,6 +882,12 @@ let SYNC = Object.assign({}, DEF_SYNC, PRESET, store.get('hy.sync', {}));
 if (!SYNC.user && PRESET.user) SYNC.user = PRESET.user;
 if (!SYNC.pass && PRESET.pass) SYNC.pass = PRESET.pass;
 if (!store.get('hy.sync', null) && SYNC.user && SYNC.pass) SYNC.on = true;
+/* 内置页里的账号要落到 localStorage：页面被远程更新换掉后（远端页面没有 PRESET），
+   靠这一份本地副本继续登录，不至于每次更新完都要重新填一次。 */
+if (SYNC.user && SYNC.pass) {
+  const saved = store.get('hy.sync', null) || {};
+  if (!saved.user || !saved.pass) saveSync();
+}
 let SUBSDEL = store.get('hy.subsdel', {});
 function saveSync(){ store.set('hy.sync', SYNC); }
 function syncReady(){ return !!(NATIVE && NATIVE.dav && SYNC.user && SYNC.pass); }
@@ -1380,7 +1386,7 @@ function updateStatusText(){
   if (!NATIVE) return '网页版刷新即最新，无需此功能';
   const remote = NATIVE.hasUpdate();
   const t = store.get('hy.pagetime', 0);
-  return '当前：' + (remote ? '远程更新版' : '内置版 v1.6.0') +
+  return '当前：' + (remote ? '远程更新版' : '内置版 v1.6.1') +
     (t ? ' · 上次更新 ' + new Date(t).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
 }
 async function resolveUpd(url){
@@ -1415,7 +1421,14 @@ async function checkUpdate(){
       return;
     }
     if (!NATIVE) { if (st) st.textContent = '网页版无需更新'; return; }
-    const r = NATIVE.savePage(txt);
+    // 远端页面里 PRESET 是空占位；把本机在用的账号写进去再存，页面换新了同步也不掉线
+    let page = txt;
+    const cu = SYNC.user || (PRESET && PRESET.user) || '';
+    const cp = SYNC.pass || (PRESET && PRESET.pass) || '';
+    if (cu && cp && page.indexOf('/*PRESET*/{}') >= 0) {
+      page = page.replace('/*PRESET*/{}', '/*PRESET*/' + JSON.stringify({ user: cu, pass: cp }));
+    }
+    const r = NATIVE.savePage(page);
     if (String(r).indexOf('ok') !== 0) throw new Error('写入失败');
     store.set('hy.pagehash', h);
     store.set('hy.pagetime', Date.now());
