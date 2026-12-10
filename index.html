@@ -242,6 +242,16 @@ body.light #stage{background:radial-gradient(130% 90% at 0% 0%,#fdf3ef 0%,var(--
 .upd-row input:focus{border-color:var(--accent)}
 .upd-note{font-size:.68rem;color:var(--sub);margin:.55rem 0 0;line-height:1.6}
 .sync-row{display:flex;align-items:center;justify-content:space-between;gap:1rem;margin-top:.7rem;font-size:.74rem;color:var(--sub);line-height:1.5}
+.picks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.8rem}
+.pick{position:relative;display:flex;align-items:center;gap:.7rem;padding:.6rem;border-radius:1rem;background:var(--panel2);border:1px solid var(--line);text-align:left;min-width:0;transition:.15s}
+.pick:hover{border-color:rgba(255,92,56,.45)}
+.pick img{width:3.9rem;height:3.9rem;border-radius:.65rem;object-fit:cover;flex:0 0 auto;background:var(--panel3)}
+.pick .pk-body{min-width:0;flex:1 1 auto;display:flex;flex-direction:column;gap:.22rem;overflow:hidden}
+.pick .pk-badge{position:absolute;left:.4rem;top:.4rem;z-index:2;font-size:.5rem;color:#ffb3a0;background:rgba(0,0,0,.62);border:1px solid rgba(255,92,56,.55);border-radius:999px;padding:0 .3rem;letter-spacing:.04em;line-height:1.5;pointer-events:none}
+.pick .pk-t{font-size:.78rem;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-height:2.2em}
+.pick .pk-s{font-size:.64rem;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (max-height:620px){.pick img{width:3.2rem;height:3.2rem}.pick .pk-t{-webkit-line-clamp:1;max-height:1.4em;font-size:.74rem}}
+@media (max-height:430px){.picks{grid-template-columns:1fr}.pick img{display:none}.pick .pk-badge{position:static;order:-1;align-self:flex-start}}
 
 /* ========== 底部播放条 ========== */
 #bar{
@@ -558,6 +568,7 @@ async function apiGet(url, tries){
 
 /* ---------- 缓存 ---------- */
 const CACHE = { top: null, rails: {}, pods: {}, eps: {}, latest: {}, byId: {} };
+const EPIDX = {};
 
 function mapPod(r){
   const p = {
@@ -573,7 +584,7 @@ function mapPod(r){
   return p;
 }
 function mapEp(r, pod){
-  return {
+  const e = {
     id: String(r.trackId || r.episodeGuid || Math.random()),
     pid: pod.id,
     podcast: pod.name,
@@ -585,6 +596,8 @@ function mapEp(r, pod){
     date: r.releaseDate || '',
     desc: r.description || r.shortDescription || ''
   };
+  EPIDX[e.id] = e;
+  return e;
 }
 
 async function getTop(){
@@ -645,6 +658,189 @@ async function getLatest(id){
     CACHE.latest[id] = ep;
     return ep;
   } catch (e) { return null; }
+}
+
+/* =========================================================
+   每日精选 —— 结构对齐小宇宙的「编辑精选」：首页最上方、每天 3 期、0 点换一批、可回看往日
+   小宇宙没有公开接口，拿不到它每天推荐的那三条；这里用日期做种子，从 Apple 热门榜里
+   轮换 3 个节目、各取最新一集，同一天内看到的是同一批，跨天自动翻新。
+   ========================================================= */
+const PICK_N = 3, PICK_KEEP = 7;
+let PICKS = store.get('hy.picks', null);
+let PICKS_PREV = store.get('hy.picksprev', []);
+
+function dayKey(d){
+  d = d || new Date();
+  const p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+}
+function dayHash(s){
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+  return h;
+}
+function pickIdxs(n, seed){
+  const arr = [];
+  for (let i = 0; i < n; i++) arr.push(i);
+  let s = seed >>> 0;
+  const rnd = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
+  for (let i = n - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1));
+    const t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+  }
+  return arr.slice(0, Math.min(PICK_N, n));
+}
+function picksReady(){ return !!(PICKS && PICKS.d === dayKey() && PICKS.items && PICKS.items.length); }
+let pickFail = false;
+function picksHTML(){
+  const dk = dayKey();
+  const md = dk.slice(5).split('-');
+  let h = '<section class="rail"><div class="rail-hd"><h3>每日精选<i>' + (+md[0]) + ' 月 ' + (+md[1]) + ' 日 · 每天 3 期，0 点换一批</i></h3>' +
+    '<div class="rail-nav"><button class="ghost" data-act="picks-prev" style="height:1.9rem;padding:0 .8rem;font-size:.7rem">往日精选</button></div></div>';
+  h += '<div class="picks">';
+  if (!picksReady()) {
+    h += pickFail
+      ? '<div class="skel" style="grid-column:1/-1">今天的精选还没取到。<button class="ghost" data-act="picks-retry" style="height:1.8rem;padding:0 .8rem;font-size:.72rem;margin-left:.4rem">重试</button></div>'
+      : '<div class="skel" style="grid-column:1/-1">正在挑选今天的 3 期…</div>';
+  } else {
+    PICKS.items.forEach(e => {
+      h += '<button class="pick" data-act="play-ep" data-id="' + esc(e.id) + '">' +
+        '<span class="pk-badge">精选</span>' +
+        '<img src="' + esc(e.cover) + '" alt="" loading="lazy">' +
+        '<span class="pk-body">' +
+        '<span class="pk-t">' + esc(e.title) + '</span>' +
+        '<span class="pk-s">' + esc(e.podcast) + (e.dur ? ' · ' + fmtDur(e.dur) : '') + '</span></span></button>';
+    });
+  }
+  return h + '</div></section>';
+}
+let pickLoading = false;
+async function loadPicks(){
+  if (picksReady() || pickLoading) return;
+  pickLoading = true;
+  let top = (CACHE.top && CACHE.top.length) ? CACHE.top : ((store.get('hy.topc', {}) || {}).d || []);
+  try {
+    if (!top.length) {
+      // 等首页的 loadTop 落地，避免重复拉一次 50 条榜单
+      for (let i = 0; i < 20 && !(CACHE.top && CACHE.top.length); i++) {
+        await new Promise(r => setTimeout(r, 250));
+      }
+      top = (CACHE.top && CACHE.top.length) ? CACHE.top : ((store.get('hy.topc', {}) || {}).d || []);
+    }
+    if (!top.length) throw new Error('no-top');
+    const dk = dayKey();
+    const items = [];
+    for (const i of pickIdxs(top.length, dayHash(dk))) {
+      const p = top[i];
+      if (!p) continue;
+      const ep = await getLatest(p.id);
+      if (ep) items.push(ep);
+    }
+    if (!items.length) throw new Error('no-ep');
+    if (PICKS && PICKS.d && PICKS.d !== dk && PICKS.items && PICKS.items.length) {
+      PICKS_PREV = [{ d: PICKS.d, items: PICKS.items }].concat(PICKS_PREV).slice(0, PICK_KEEP);
+      store.set('hy.picksprev', PICKS_PREV);
+    }
+    PICKS = { d: dk, items: items };
+    store.set('hy.picks', PICKS);
+    pickFail = false;
+  } catch (e) {
+    pickFail = true;
+  } finally {
+    pickLoading = false;
+  }
+  if (S.view === 'discover') { const el = $('#sec-picks'); if (el) el.innerHTML = picksHTML(); }
+}
+function renderPicksPrev(){
+  S.view = 'picksprev';
+  $$('.navbtn').forEach(b => b.classList.toggle('on', b.dataset.view === 'discover'));
+  let h = head('往日精选', PICKS_PREV.length ? '最近 ' + PICKS_PREV.length + ' 天' : '',
+    '<button class="ghost" data-act="nav" data-view="discover">返回发现</button>');
+  if (!PICKS_PREV.length) {
+    viewEl.innerHTML = h + '<div class="empty">还没有往日记录。<br>过了今天 0 点再回来，这里就会存下前几天的精选。</div>';
+    return;
+  }
+  h += '<div class="wrap">';
+  PICKS_PREV.forEach(g => {
+    const md2 = String(g.d).slice(5).split('-');
+    h += '<div class="subhd"><span>' + (+md2[0]) + ' 月 ' + (+md2[1]) + ' 日</span><em>' + g.items.length + ' 期</em></div>';
+    g.items.forEach(e => {
+      h += '<div class="row" data-act="play-ep" data-id="' + esc(e.id) + '">' +
+        '<img src="' + esc(e.cover) + '" alt="" loading="lazy">' +
+        '<div style="min-width:0"><span class="row-t">' + esc(e.title) + '</span>' +
+        '<span class="row-s">' + esc(e.podcast) + (e.dur ? ' · ' + fmtDur(e.dur) : '') + '</span></div>' +
+        '<div class="row-r"><span class="icobtn play">' + SVG.play + '</span></div></div>';
+    });
+  });
+  viewEl.innerHTML = h + '</div>';
+  viewEl.scrollTop = 0;
+}
+
+/* =========================================================
+   订阅更新 —— 最近 15 天，把订阅节目这半个月发的单集拉到一屏
+   每个节目一次 lookup(limit=15)，只存精简字段；12 小时内不重复拉。
+   ========================================================= */
+const UPD_DAYS = 15, UPD_TTL = 12 * 3600000;
+let UPDC = store.get('hy.updeps', { pods: {} });
+let updBusy = false, updProg = { done: 0, total: 0 };
+function trimEp(e){
+  return { id: e.id, pid: e.pid, podcast: e.podcast, cover: e.cover, title: e.title, audio: e.audio, dur: e.dur, date: e.date };
+}
+function updCut(){ return Date.now() - UPD_DAYS * 86400000; }
+function updItems(){
+  const cut = updCut(), out = [], live = {};
+  SUBS.forEach(s => { live[s.id] = 1; });
+  Object.keys(UPDC.pods || {}).forEach(pid => {
+    if (!live[pid]) return;
+    ((UPDC.pods[pid] || {}).eps || []).forEach(e => {
+      const t = new Date(e.date).getTime();
+      if (t && t >= cut) out.push(e);
+    });
+  });
+  out.sort((a, b) => new Date(b.date) - new Date(a.date));
+  return out;
+}
+function updStale(){
+  const now = Date.now();
+  return SUBS.filter(s => {
+    const c = UPDC.pods[s.id];
+    return !c || !c.eps || (now - (c.t || 0)) > UPD_TTL;
+  });
+}
+async function refreshUpdates(force){
+  if (updBusy) return;
+  const list = force ? SUBS.slice() : updStale();
+  if (!list.length) { if (S.view === 'subs') renderSubs(); return; }
+  updBusy = true;
+  updProg = { done: 0, total: list.length };
+  const tick = () => {
+    const el = $('#upd-progress');
+    if (el) el.textContent = '正在拉取 ' + updProg.done + ' / ' + updProg.total + ' 个节目的更新…';
+  };
+  tick();
+  const queue = list.slice();
+  const worker = async () => {
+    while (queue.length) {
+      const s = queue.shift();
+      try {
+        const j = await apiGet(API + '/lookup?id=' + s.id + '&entity=podcastEpisode&limit=15&country=cn');
+        const rows = (j.results || []).filter(r => r.wrapperType === 'podcastEpisode' && (r.episodeUrl || r.previewUrl));
+        const pod = CACHE.byId[s.id] || s;
+        const eps = rows.map(r => mapEp(r, pod)).sort((a, b) => new Date(b.date) - new Date(a.date));
+        UPDC.pods[s.id] = { t: Date.now(), eps: eps.map(trimEp) };
+        if (eps[0]) CACHE.latest[s.id] = eps[0];
+      } catch (e) {
+        const c = UPDC.pods[s.id];
+        UPDC.pods[s.id] = { t: (c && c.t) || 0, eps: (c && c.eps) || [] };
+      }
+      updProg.done++;
+      tick();
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  store.set('hy.updeps', UPDC);
+  updBusy = false;
+  if (S.view === 'subs') renderSubs();
 }
 
 /* ---------- 状态 ---------- */
@@ -871,6 +1067,7 @@ function renderDiscover(){
   let h = head('发现', 'BYD SEAGULL · 横屏车机版',
     '<button class="ghost" data-act="nav" data-view="search">搜索节目</button>');
   h += '<div class="wrap">';
+  h += '<div id="sec-picks">' + picksHTML() + '</div>';
   h += '<div id="sec-cont">' + contHTML() + '</div>';
   h += '<div id="sec-top">' + (CACHE.top ? railHTML('top', '热门榜单', CACHE.top.slice(0, 30), 'Apple 播客 · 中国大陆') : '<div class="skel">正在载入热门榜单…</div>') + '</div>';
   RAILS.forEach(r => { if (CACHE.rails[r.k]) h += '<div id="rail-sec-' + r.k + '">' + railHTML(r.k, r.t, CACHE.rails[r.k], '') + '</div>'; });
@@ -879,6 +1076,7 @@ function renderDiscover(){
   viewEl.scrollTop = 0;
   if (!cacheFresh('hy.topc')) loadTop();
   RAILS.forEach(loadRail);
+  loadPicks();
 }
 
 function contHTML(){
@@ -1011,9 +1209,26 @@ function renderSubs(){
     viewEl.innerHTML = h + '<div class="empty">还没有订阅节目。<br>在节目详情页点「订阅」，之后就能在这里看到更新。</div>';
     return;
   }
+  const ups = updItems();
+  h += '<div class="wrap" style="padding-bottom:.2rem">';
+  h += '<div class="subhd"><span>最近 15 天更新<em id="upd-count" style="margin-left:.5rem">' + (ups.length ? ups.length + ' 期' : '还没有更新') + '</em></span>' +
+    '<button class="ghost" data-act="upd-refresh" style="margin-left:auto;height:1.9rem;padding:0 .8rem;font-size:.7rem">刷新</button></div>';
+  h += '<p class="upd-note" id="upd-progress" style="margin:-.15rem 0 .55rem">' + (updBusy ? '正在拉取…' : '') + '</p>';
+  if (ups.length) {
+    ups.slice(0, 40).forEach(e => {
+      const on = S.cur && S.cur.id === e.id;
+      h += '<div class="row' + (on ? ' on' : '') + '" data-act="play-ep" data-id="' + esc(e.id) + '">' +
+        '<img src="' + esc(e.cover) + '" alt="" loading="lazy">' +
+        '<div style="min-width:0"><span class="row-t">' + esc(e.title) + '</span>' +
+        '<span class="row-s">' + esc(e.podcast) + ' · ' + esc(fmtDate(e.date)) + (e.dur ? ' · ' + fmtDur(e.dur) : '') + '</span></div>' +
+        '<div class="row-r"><span class="icobtn play">' + SVG.play + '</span></div></div>';
+    });
+  }
+  h += '</div>';
   h += '<div class="wrap" style="padding-bottom:1rem">';
+  h += '<div class="subhd"><span>我的订阅</span><em>' + SUBS.length + ' 个</em></div>';
   SUBS.forEach(s => {
-    const lat = CACHE.latest[s.id];
+    const lat = CACHE.latest[s.id] || ((UPDC.pods[s.id] || {}).eps || [])[0];
     h += '<div class="row" data-act="open" data-pod="' + esc(s.id) + '">' +
       '<img src="' + esc(s.cover) + '" alt="" loading="lazy">' +
       '<div style="min-width:0"><span class="row-t">' + esc(s.name) + '</span>' +
@@ -1022,16 +1237,7 @@ function renderSubs(){
   });
   h += '</div>';
   viewEl.innerHTML = h;
-  SUBS.forEach(async s => {
-    if (CACHE.latest[s.id]) return;
-    const ep = await getLatest(s.id);
-    const el = $('#lat-' + s.id);
-    if (ep && el) {
-      el.textContent = fmtDate(ep.date) + ' · ' + ep.title;
-      const r = el.closest('.row').querySelector('.row-r');
-      if (r) r.innerHTML = '<span class="icobtn play" data-act="play-ep" data-id="' + esc(ep.id) + '">' + SVG.play + '</span>';
-    }
-  });
+  if (updStale().length) refreshUpdates(false);
 }
 
 /* =========================================================
@@ -1174,7 +1380,7 @@ function updateStatusText(){
   if (!NATIVE) return '网页版刷新即最新，无需此功能';
   const remote = NATIVE.hasUpdate();
   const t = store.get('hy.pagetime', 0);
-  return '当前：' + (remote ? '远程更新版' : '内置版 v1.5.2') +
+  return '当前：' + (remote ? '远程更新版' : '内置版 v1.6.0') +
     (t ? ' · 上次更新 ' + new Date(t).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
 }
 async function resolveUpd(url){
@@ -1420,6 +1626,14 @@ document.addEventListener('click', e => {
     return;
   }
   if (act === 'open') { openPod(t.dataset.pod); closeFull(); return; }
+  if (act === 'picks-prev') { renderPicksPrev(); return; }
+  if (act === 'picks-retry') { pickFail = false; loadPicks(); return; }
+  if (act === 'upd-refresh') {
+    if (updBusy) { toast('正在拉取，稍等'); return; }
+    refreshUpdates(true);
+    toast('正在拉取最近 ' + UPD_DAYS + ' 天更新');
+    return;
+  }
   if (act === 'expand') { if (S.cur) openFull(); else toast('还没有在听的节目'); return; }
   if (act === 'close-full') { closeFull(); return; }
   if (act === 'toggle') { togglePlay(); return; }
@@ -1608,6 +1822,7 @@ function findEp(id){
   if (e) return e;
   e = HISTORY.find(x => x.id === id);
   if (e) return e;
+  if (EPIDX[id]) return EPIDX[id];
   for (const k in CACHE.eps) {
     const f = CACHE.eps[k].eps.find(x => x.id === id);
     if (f) return f;
