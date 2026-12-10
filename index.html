@@ -458,8 +458,9 @@ const store = {
   set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 };
 
-/* ---------- 页面更新默认直链 ---------- */
-const DEF_UPD = 'https://ghproxy.net/https://raw.githubusercontent.com/lisfine/haioboke/main/index.html';
+/* ---------- 页面更新默认直链：{sha} 检查时替换为最新提交号，避开镜像缓存 ---------- */
+const DEF_UPD = 'https://ghproxy.net/https://raw.githubusercontent.com/lisfine/haioboke/{sha}/index.html';
+const UPD_API = 'https://api.github.com/repos/lisfine/haioboke/commits/main';
 
 /* ---------- 原生外壳（APK）桥接 ---------- */
 const NATIVE = (typeof Android !== 'undefined' && Android && Android.base) ? Android : null;
@@ -957,8 +958,8 @@ function renderSet(){
   h += '<div class="set-item"><div><h4>清空待播队列</h4><p>共 ' + PLAYLIST.length + ' 集</p></div>' +
     '<button class="ghost" data-act="clear-plist">清空</button></div>';
   h += '<div class="set-item" style="display:block"><h4>页面更新（不用重装 APK）</h4>' +
-    '<p>把 index.html 传到 GitHub 仓库，这里填能直接打开的直链（国内用加速地址），点一下就能换上新版界面</p>' +
-    '<div class="upd-row"><input id="upd-url" type="url" spellcheck="false" placeholder="https://ghproxy.net/https://raw.githubusercontent.com/用户名/仓库/main/index.html" value="' + esc(store.get('hy.updurl', DEF_UPD)) + '">' +
+    '<p>把 index.html 传到 GitHub 仓库，这里填能直接打开的直链。地址里的 {sha} 会在检查时自动换成最新提交号，这样镜像不会给你旧缓存</p>' +
+    '<div class="upd-row"><input id="upd-url" type="url" spellcheck="false" placeholder="https://ghproxy.net/https://raw.githubusercontent.com/用户名/仓库/{sha}/index.html" value="' + esc(store.get('hy.updurl', DEF_UPD)) + '">' +
     '<button class="ghost hot" data-act="upcheck">检查更新</button></div>' +
     '<p class="upd-note" id="upd-status">' + updateStatusText() + '</p>' +
     (NATIVE && NATIVE.hasUpdate() ? '<button class="ghost" data-act="upreset" style="margin-top:.6rem">恢复内置版本</button>' : '') +
@@ -994,14 +995,27 @@ function updateStatusText(){
   return '当前：' + (remote ? '远程更新版' : '内置版 v1.2') +
     (t ? ' · 上次更新 ' + new Date(t).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
 }
+async function resolveUpd(url){
+  if (url.indexOf('{sha}') < 0) return url;
+  let sha = '';
+  try {
+    const r = await fetch(UPD_API + '?t=' + Date.now(), { cache: 'no-store' });
+    if (r.ok) { const j = await r.json(); if (j && j.sha) sha = j.sha; }
+  } catch (e) {}
+  if (!sha) sha = store.get('hy.pagecommit', '');
+  if (!sha) throw new Error('拿不到仓库最新提交号，检查网络');
+  store.set('hy.pagecommit', sha);
+  return url.replace(/\{sha\}/g, sha);
+}
 async function checkUpdate(){
   const inp = $('#upd-url');
-  const url = (inp ? inp.value : '').trim();
+  const url0 = (inp ? inp.value : '').trim();
   const st = $('#upd-status');
-  if (!url) { toast('先填一下更新直链'); return; }
-  store.set('hy.updurl', url);
+  if (!url0) { toast('先填一下更新直链'); return; }
+  store.set('hy.updurl', url0);
   if (st) st.textContent = '正在检查…';
   try {
+    const url = await resolveUpd(url0);
     const res = await fetch(url + (url.indexOf('?') >= 0 ? '&' : '?') + 't=' + Date.now(), { cache: 'no-store' });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const txt = await res.text();
