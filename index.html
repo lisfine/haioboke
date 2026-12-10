@@ -1323,7 +1323,8 @@ function diagText(){
   let apk = '';
   try { if (NATIVE) apk = ' · APK ' + NATIVE.version(); } catch (e) {}
   return '屏幕 ' + sw + '×' + sh + ' @' + (Math.round(dpr * 100) / 100) + ' · 视口 ' +
-    window.innerWidth + '×' + window.innerHeight + ' · Chrome ' + cr + wv + apk;
+    window.innerWidth + '×' + window.innerHeight + ' · Chrome ' + cr + wv + apk + 
+    ' · 方控 ' + (store.get('hy.lastkey', '') || '未收到按键');
 }
 
 /* ---------- 页面远程更新（GitHub + jsDelivr） ---------- */
@@ -1938,6 +1939,7 @@ document.addEventListener('keydown', e => {
 
 /* ---------- 方向盘方控按键（由原生层 MainActivity.dispatchKeyEvent / MediaSession 转进来） ---------- */
 window.__media = function(a){
+  try { store.set('hy.lastkey', a + ' ' + new Date().toTimeString().slice(0,8)); } catch (e) {}
   try {
     if (a === 'toggle' || a === 'play' || a === 'pause') {
       if (!S.cur) { toast('先在发现里选一期节目'); return; }
