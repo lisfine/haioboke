@@ -15,14 +15,24 @@
   --shadow:0 12px 32px rgba(0,0,0,.5); --r:14px;
   --rail-w:5.6rem; --bar-h:4.9rem; --card:9.2rem;
 }
+/* 矮屏（车机横屏）把卡片/左栏/播放条整体收一档，避免一屏只放得下一张卡 */
+@media (max-height:560px){ :root{--card:7.6rem;--rail-w:5rem;--bar-h:4.3rem} }
+@media (max-height:460px){ :root{--card:6.4rem;--rail-w:4.4rem;--bar-h:3.9rem} }
+@media (max-height:380px){ :root{--card:5.6rem;--rail-w:4rem;--bar-h:3.5rem} }
 body.light{
   --bg:#f5f6f9; --bg2:#fff; --panel:#fff; --panel2:#f0f2f6; --panel3:#e7eaf0;
   --line:#e2e6ed; --txt:#14161b; --sub:#6b7381; --dim:#9aa3b1;
   --shadow:0 10px 26px rgba(20,25,40,.10); --accent-soft:rgba(255,92,51,.12);
 }
 *,*::before,*::after{box-sizing:border-box}
-/* 先给一个固定值兜底：老 WebView 不认 clamp()，整条声明会被丢弃，字号会退回 16px 默认值 */
-html{font-size:16px;font-size:clamp(12px,1.85vh,19px);-webkit-text-size-adjust:100%}
+/* 车机上点按钮会套一圈系统焦点框（黄框），业务界面不需要 */
+*:focus,*:focus-visible,*:focus-within{outline:none!important}
+button,a,div,span,img{-webkit-tap-highlight-color:rgba(0,0,0,0)}
+img:focus,svg:focus,button:focus{outline:none!important}
+::selection{background:transparent}
+/* 根字号由脚本按视口算（fitRoot）：1280×480 为设计基准，宽取 1/80、高取 1/30 里的小者，
+   任何屏幕比例都能等比缩放；这里的 16px 只是脚本没跑起来时的兜底 */
+html{font-size:16px;-webkit-text-size-adjust:100%}
 body{
   margin:0;height:100vh;overflow:hidden;background:var(--bg);color:var(--txt);
   font-family:system-ui,-apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;
@@ -67,8 +77,8 @@ body.light #stage{background:radial-gradient(130% 90% at 0% 0%,#fdf3ef 0%,var(--
 .pagehead{
   position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;
   gap:1rem;padding:.95rem 1.6rem .8rem;
-  background:linear-gradient(var(--bg) 68%,transparent);
-  backdrop-filter:blur(8px);
+  background:var(--bg);
+  border-bottom:1px solid transparent;
 }
 .ph-l{display:flex;align-items:baseline;gap:.7rem;min-width:0}
 .ph-l h1{margin:0;font-size:1.35rem;font-weight:700;letter-spacing:.01em}
@@ -126,7 +136,8 @@ body.light #stage{background:radial-gradient(130% 90% at 0% 0%,#fdf3ef 0%,var(--
 /* 网格 */
 .grid{display:grid;gap:1.1rem;grid-template-columns:repeat(auto-fill,minmax(8.6rem,1fr));padding:0 1.6rem 1rem}
 .grid .card{width:auto}
-.grid .card .cover{width:100%;height:auto;aspect-ratio:1}
+.grid .card .cover{width:100%;height:0;padding-top:100%;position:relative}
+.grid .card .cover img{position:absolute;left:0;top:0;width:100%;height:100%}
 
 /* ========== 单集行 ========== */
 .eplist{padding:0 .4rem}
@@ -1281,6 +1292,12 @@ function renderSet(){
     '<button class="ghost" data-act="ttl">切换</button></div>';
   h += '<div class="set-item"><div><h4>播放速度</h4><p>当前：' + spd(S.speed) + '×</p></div>' +
     '<button class="ghost" data-act="speed">切换</button></div>';
+  h += '<div class="set-item"><div><h4>界面大小</h4><p>车机上字太大/太小就调这里，当前 ' +
+    Math.round((Number(store.get('hy.scale', 1)) || 1) * 100) + '%（默认按屏幕自动）</p></div>' +
+    '<div style="display:flex;gap:.3rem">' +
+    '<button class="ghost" data-act="uiscale" data-v="-">A−</button>' +
+    '<button class="ghost" data-act="uiscale" data-v="0">标准</button>' +
+    '<button class="ghost" data-act="uiscale" data-v="+">A+</button></div></div>';
   h += '<div class="set-item"><div><h4>定时关闭</h4><p>' + sleepText() + '</p></div>' +
     '<button class="ghost" data-act="sleep">设置</button></div>';
   h += '<div class="set-item"><div><h4>清空最近播放</h4><p>同时清除各集收听进度</p></div>' +
@@ -1320,14 +1337,25 @@ function diagText(){
   const sw = (window.screen && window.screen.width) || 0;
   const sh = (window.screen && window.screen.height) || 0;
   const dpr = window.devicePixelRatio || 1;
+  const b = baseRoot();
   let apk = '';
   try { if (NATIVE) apk = ' · APK ' + NATIVE.version(); } catch (e) {}
   return '屏幕 ' + sw + '×' + sh + ' @' + (Math.round(dpr * 100) / 100) + ' · 视口 ' +
-    window.innerWidth + '×' + window.innerHeight + ' · Chrome ' + cr + wv + apk + 
+    window.innerWidth + '×' + window.innerHeight + ' · Chrome ' + cr + wv + apk + ' · 基准 ' + Math.round(b * 100) / 100 + 'px' +
     ' · 方控 ' + (store.get('hy.lastkey', '') || '未收到按键');
 }
 
 /* ---------- 页面远程更新（GitHub + jsDelivr） ---------- */
+/* 版本号比较：a>b 返回 1，相等 0，a<b -1 */
+function verCmp(a, b){
+  const x = String(a || '').split('.'), y = String(b || '').split('.');
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const xi = parseInt(x[i] || '0', 10) || 0, yi = parseInt(y[i] || '0', 10) || 0;
+    if (xi > yi) return 1;
+    if (xi < yi) return -1;
+  }
+  return 0;
+}
 function pageHash(s){
   let h = 5381;
   for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
@@ -1337,7 +1365,7 @@ function updateStatusText(){
   if (!NATIVE) return '网页版刷新即最新，无需此功能';
   const remote = NATIVE.hasUpdate();
   const t = store.get('hy.pagetime', 0);
-  return '当前：' + (remote ? '远程更新版' : '内置版 v1.6.8') +
+  return '当前：' + (remote ? '远程更新版' : '内置版 v1.6.9') +
     (t ? ' · 上次更新 ' + new Date(t).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
 }
 async function resolveUpd(url){
@@ -1366,6 +1394,14 @@ async function checkUpdate(){
     const txt = await res.text();
     if (txt.length < 5000 || !/<\/html>/i.test(txt)) throw new Error('内容不是完整页面');
     const h = pageHash(txt);
+    /* 远端比内置旧就不覆盖：否则装完新 APK 一按更新反而退回老页面 */
+    const vR = (txt.match(/内置版 v([\d.]+)/) || [])[1] || '';
+    const vL = (document.documentElement.innerHTML.match(/内置版 v([\d.]+)/) || [])[1] || '';
+    if (vR && vL && verCmp(vR, vL) < 0) {
+      if (st) st.textContent = '远端是旧版 v' + vR + '，内置已是 v' + vL + '，已跳过';
+      store.set('hy.pagehash', h);
+      return;
+    }
     if (h === store.get('hy.pagehash', '')) {
       if (st) st.textContent = '已是最新版本';
       toast('已是最新页面');
@@ -1658,6 +1694,18 @@ document.addEventListener('click', e => {
   if (act === 'next') { nextEp(); return; }
   if (act === 'back15') { jump(-15); return; }
   if (act === 'fwd30') { jump(30); return; }
+  if (act === 'uiscale') {
+    let k = Number(store.get('hy.scale', 1)) || 1;
+    if (t.dataset.v === '+') k = Math.min(1.35, k + 0.1);
+    else if (t.dataset.v === '-') k = Math.max(0.75, k - 0.1);
+    else k = 1;
+    k = Math.round(k * 100) / 100;
+    store.set('hy.scale', k);
+    fitRoot();
+    renderSet();
+    toast('界面大小 ' + Math.round(k * 100) + '%');
+    return;
+  }
   if (act === 'speed') { cycleSpeed(); return; }
   if (act === 'sleep') {
     const opts = [0, 15, 30, 60];
@@ -1937,6 +1985,32 @@ document.addEventListener('keydown', e => {
   else if (e.code === 'Escape') closeFull();
 });
 
+/* ---------- 界面等比缩放 ----------
+   车机的 CSS 视口千奇百怪（有的把 1280 屏报成 640×240，有的报 1920×720），
+   固定 rem 要么全挤成一坨、要么只剩一个封面。这里按「宽 1/80、高 1/30 取小」算根字号，
+   1280×480 时正好 16px，其它尺寸等比缩放；设置里还能手动 ±10%。 */
+function baseRoot(){
+  const w = window.innerWidth || 1280;
+  const h = window.innerHeight || 480;
+  let b = Math.min(w / 80, h / 30);
+  if (!isFinite(b) || b <= 0) b = 16;
+  b = Math.max(8, Math.min(20, b));
+  let k = 1;
+  try { k = Number(store.get('hy.scale', 1)) || 1; } catch (e) {}
+  return b * k;
+}
+function fitRoot(){
+  const v = baseRoot();
+  document.documentElement.style.fontSize = (Math.round(v * 100) / 100) + 'px';
+}
+fitRoot();
+(function(){
+  let tid = 0;
+  function again(){ clearTimeout(tid); tid = setTimeout(fitRoot, 120); }
+  window.addEventListener('resize', again);
+  window.addEventListener('orientationchange', again);
+})();
+
 /* ---------- 方向盘方控按键（由原生层 MainActivity.dispatchKeyEvent / MediaSession 转进来） ---------- */
 window.__media = function(a){
   try { store.set('hy.lastkey', a + ' ' + new Date().toTimeString().slice(0,8)); } catch (e) {}
@@ -1948,8 +2022,9 @@ window.__media = function(a){
       togglePlay();
       return;
     }
-    if (a === 'next') { if (S.cur) nextEp(); return; }
-    if (a === 'prev') { if (S.cur) prevEp(); return; }
+    /* 方控左右键 = 快退 15 秒 / 快进 30 秒（和播放条上的两个键一致，不切节目） */
+    if (a === 'next') { jump(30); return; }
+    if (a === 'prev') { jump(-15); return; }
     if (a === 'fwd') { jump(30); return; }
     if (a === 'back') { jump(-15); return; }
   } catch (err) {}
