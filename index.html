@@ -678,6 +678,8 @@ const DEF_SYNC = {
 };
 const PRESET = /*PRESET*/{};
 let SYNC = Object.assign({}, DEF_SYNC, PRESET, store.get('hy.sync', {}));
+if (!SYNC.user && PRESET.user) SYNC.user = PRESET.user;
+if (!SYNC.pass && PRESET.pass) SYNC.pass = PRESET.pass;
 if (!store.get('hy.sync', null) && SYNC.user && SYNC.pass) SYNC.on = true;
 let SUBSDEL = store.get('hy.subsdel', {});
 function saveSync(){ store.set('hy.sync', SYNC); }
@@ -1167,7 +1169,7 @@ function updateStatusText(){
   if (!NATIVE) return '网页版刷新即最新，无需此功能';
   const remote = NATIVE.hasUpdate();
   const t = store.get('hy.pagetime', 0);
-  return '当前：' + (remote ? '远程更新版' : '内置版 v1.5') +
+  return '当前：' + (remote ? '远程更新版' : '内置版 v1.5.1') +
     (t ? ' · 上次更新 ' + new Date(t).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
 }
 async function resolveUpd(url){
