@@ -1,0 +1,6 @@
+{
+  "versionCode": 22,
+  "versionName": "1.8.0",
+  "apk": "https://ghproxy.net/https://raw.githubusercontent.com/lisfine/haioboke/{sha}/seagull.apk",
+  "note": "支持应用内更新；修复底部系统栏"
+}

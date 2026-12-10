@@ -13,7 +13,7 @@
   --line:#252a34; --txt:#f1f3f7; --sub:#8b93a1; --dim:#626a78;
   --accent:#ff5c33; --accent2:#ff8a3d; --accent-soft:rgba(255,92,51,.15);
   --shadow:0 12px 32px rgba(0,0,0,.5); --r:14px;
-  --rail-w:5.6rem; --bar-h:4.9rem; --card:9.2rem;
+  --rail-w:5.6rem; --bar-h:4.9rem; --card:7.2rem;
 }
 /* 矮屏（车机横屏）把卡片/左栏/播放条整体收一档，避免一屏只放得下一张卡 */
 @media (max-height:560px){ :root{--card:7.6rem;--rail-w:5rem;--bar-h:4.3rem} }
@@ -30,9 +30,10 @@ body.light{
 button,a,div,span,img{-webkit-tap-highlight-color:rgba(0,0,0,0)}
 img:focus,svg:focus,button:focus{outline:none!important}
 ::selection{background:transparent}
-/* 根字号由脚本按视口算（fitRoot）：1280×480 为设计基准，宽取 1/80、高取 1/30 里的小者，
-   任何屏幕比例都能等比缩放；这里的 16px 只是脚本没跑起来时的兜底 */
-html{font-size:16px;-webkit-text-size-adjust:100%}
+/* 根字号由脚本按视口算（fitRoot）：宽取 1/64、高取 1/28 里的小者，
+   1280×628 的车机视口约 20px，1280×480 约 17px；设置里还能手动 ±10%。
+   这里的 20px 只是脚本没跑起来时的兜底 */
+html{font-size:20px;-webkit-text-size-adjust:100%}
 body{
   margin:0;height:100vh;overflow:hidden;background:var(--bg);color:var(--txt);
   font-family:system-ui,-apple-system,"PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;
@@ -513,6 +514,8 @@ const store = {
 /* ---------- 页面更新默认直链：{sha} 检查时替换为最新提交号，避开镜像缓存 ---------- */
 const DEF_UPD = 'https://ghproxy.net/https://raw.githubusercontent.com/lisfine/haioboke/{sha}/index.html';
 const UPD_API = 'https://api.github.com/repos/lisfine/haioboke/commits/main';
+/* APK 更新清单：{sha} 同样换成最新提交号 */
+const DEF_APKMETA = 'https://ghproxy.net/https://raw.githubusercontent.com/lisfine/haioboke/{sha}/update.json';
 
 /* ---------- 原生外壳（APK）桥接 ---------- */
 const NATIVE = (typeof Android !== 'undefined' && Android && Android.base) ? Android : null;
@@ -553,6 +556,10 @@ function mirrorStore(){
   }, 800);
 }
 hydrateStore();
+// 把页面记住的「后台保活」开关同步给原生（负数说明还没存过，保持原生默认开）
+if (NATIVE && NATIVE.setKeepAlive && store.get('hy.keepalive', '') !== '') {
+  try { NATIVE.setKeepAlive(store.get('hy.keepalive', '1') === '1' ? '1' : '0'); } catch (e) {}
+}
 let DL = {};
 function refreshDL(){
   if (!NATIVE) return;
@@ -1311,11 +1318,20 @@ function renderSet(){
     '<p class="upd-note" id="upd-status">' + updateStatusText() + '</p>' +
     (NATIVE && NATIVE.hasUpdate() ? '<button class="ghost" data-act="upreset" style="margin-top:.6rem">恢复内置版本</button>' : '') +
     '</div>';
+  h += '<div class="set-item" style="display:block"><h4>应用本体更新（APK）</h4><p id="apk-status">' + esc(apkStatusText()) + '</p>' +
+    '<div class="upd-row"><button class="ghost hot" data-act="apkcheck">检查 App 更新</button>' +
+    (apkNewer() ? '<button class="ghost hot" data-act="apkinstall">下载并安装 v' + esc(apkMeta.versionName) + '</button>' : '') +
+    '</div><p class="upd-note">装完不会丢订阅和进度。首次用需要允许“安装未知应用”，跟着系统提示点一下就行</p></div>';
   h += '<div class="set-item"><div><h4>离线缓存</h4><p>' + (function(){
     const c = dlCount();
     if (!NATIVE) return '当前版本不支持离线缓存';
     return c.n ? '已缓存 ' + c.n + ' 集，占用 ' + c.mb.toFixed(1) + ' MB，无网也能播' : '还没有缓存；在单集右侧点下载图标即可存到车机';
   })() + '</p></div>' + (NATIVE && dlCount().n ? '<button class="ghost" data-act="dlclear">清空</button>' : '') + '</div>';
+  h += '<div class="set-item"><div><h4>后台保活</h4><p>' +
+    (store.get('hy.keepalive', '1') === '1'
+      ? '开着：切到别的应用方控还能用（部分车机会因此收起底部系统栏，若底部栏没了就关掉这一项）'
+      : '关着：底部系统栏更稳，但切走后方控键盘不再响应') +
+    '</p></div><div class="sw' + (store.get('hy.keepalive', '1') === '1' ? ' on' : '') + '" data-act="keepalive"></div></div>';
   h += '<div class="set-item" style="display:block"><h4>运行环境</h4><p id="diag-text">' + diagText() + '</p></div>';
   h += '<div class="set-item" style="display:block"><h4>关于音源</h4><p>本应用是车机端播客客户端原型，节目目录与单集音频均来自 Apple Podcasts 公开目录（iTunes 公开接口），版权归各节目与主播所有；仅提供播放，不下载、不修改音频。</p></div>';
   h += '<div class="set-item" style="display:block"><h4>车机使用提示</h4><p>音量请用方向盘/中控实体键控制，驾驶中请勿操作屏幕。APK 版已常驻屏幕常亮。</p></div>';
@@ -1365,7 +1381,7 @@ function updateStatusText(){
   if (!NATIVE) return '网页版刷新即最新，无需此功能';
   const remote = NATIVE.hasUpdate();
   const t = store.get('hy.pagetime', 0);
-  return '当前：' + (remote ? '远程更新版' : '内置版 v1.6.9') +
+  return '当前：' + (remote ? '远程更新版' : '内置版 v1.8.0') +
     (t ? ' · 上次更新 ' + new Date(t).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
 }
 async function resolveUpd(url){
@@ -1379,6 +1395,45 @@ async function resolveUpd(url){
   if (!sha) throw new Error('拿不到仓库最新提交号，检查网络');
   store.set('hy.pagecommit', sha);
   return url.replace(/\{sha\}/g, sha);
+}
+let apkMeta = null, apkBusy = false, apkErr = '';
+function apkCurCode(){ try { return Number(NATIVE.apkCode ? NATIVE.apkCode() : 0) || 0; } catch (e) { return 0; } }
+function apkNewer(){ return !!(apkMeta && Number(apkMeta.versionCode) > apkCurCode()); }
+function apkStatusText(){
+  if (!NATIVE || !NATIVE.installApk) return '网页版没有这个功能，用车机 APK 才能用';
+  if (apkBusy) return '正在检查…（要连网）';
+  if (apkErr) return apkErr;
+  if (apkMeta) {
+    if (apkNewer()) return '发现新版本 v' + apkMeta.versionName + (apkMeta.note ? '：' + apkMeta.note : '');
+    return '当前 v' + (NATIVE.version ? NATIVE.version() : '') + ' 已是最新（远端 ' + apkMeta.versionName + '）';
+  }
+  return '当前 v' + (NATIVE.version ? NATIVE.version() : '') + '；点右边检查，有新版本会自动下载并弹安装';
+}
+async function checkApk(){
+  if (!NATIVE || !NATIVE.installApk) { toast('只有车机 APK 版能这样更新'); return; }
+  if (apkBusy) return;
+  apkBusy = true; apkErr = ''; apkMeta = null;
+  renderSet();
+  try {
+    const url = await resolveUpd(store.get('hy.apkmeta', DEF_APKMETA));
+    const r = await fetch(url + (url.indexOf('?') >= 0 ? '&' : '?') + 't=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    if (!j || !j.apk) throw new Error('清单格式不对');
+    if (j.apk.indexOf('{sha}') >= 0) j.apk = j.apk.replace(/\{sha\}/g, store.get('hy.pagecommit', ''));
+    apkMeta = j;
+  } catch (e) {
+    apkErr = '检查失败：' + (e && e.message ? e.message : e);
+  }
+  apkBusy = false;
+  renderSet();
+}
+function installApkNow(){
+  if (!apkNewer()) { toast('没有可装的新版本'); return; }
+  try {
+    NATIVE.installApk(apkMeta.apk, apkMeta.versionName || '');
+    toast('开始下载 v' + apkMeta.versionName + '，下完会自动弹出系统安装器');
+  } catch (e) { toast('调用失败：' + e); }
 }
 async function checkUpdate(){
   const inp = $('#upd-url');
@@ -1706,6 +1761,17 @@ document.addEventListener('click', e => {
     toast('界面大小 ' + Math.round(k * 100) + '%');
     return;
   }
+  if (act === 'apkcheck') { checkApk(); return; }
+  if (act === 'apkinstall') { installApkNow(); return; }
+  if (act === 'keepalive') {
+    const on = store.get('hy.keepalive', '1') === '1';
+    const nv = on ? '0' : '1';
+    store.set('hy.keepalive', nv);
+    if (NATIVE && NATIVE.setKeepAlive) { try { NATIVE.setKeepAlive(nv); } catch (e) {} }
+    renderSet();
+    toast(nv === '1' ? '后台保活已开：方控在后台可用' : '后台保活已关：底部系统栏更稳，后台方控不再响应');
+    return;
+  }
   if (act === 'speed') { cycleSpeed(); return; }
   if (act === 'sleep') {
     const opts = [0, 15, 30, 60];
@@ -1992,9 +2058,9 @@ document.addEventListener('keydown', e => {
 function baseRoot(){
   const w = window.innerWidth || 1280;
   const h = window.innerHeight || 480;
-  let b = Math.min(w / 80, h / 30);
-  if (!isFinite(b) || b <= 0) b = 16;
-  b = Math.max(8, Math.min(20, b));
+  let b = Math.min(w / 64, h / 28);
+  if (!isFinite(b) || b <= 0) b = 18;
+  b = Math.max(9, Math.min(26, b));
   let k = 1;
   try { k = Number(store.get('hy.scale', 1)) || 1; } catch (e) {}
   return b * k;
