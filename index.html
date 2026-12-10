@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#0a0b0e">
 <title>海鸥播客 · 车机横屏版</title>
 
@@ -308,7 +308,7 @@ body.light #stage{background:radial-gradient(130% 90% at 0% 0%,#fdf3ef 0%,var(--
 
 /* ========== 全屏播放页 ========== */
 #full{
-  position:fixed;inset:0;z-index:60;display:none;
+  position:fixed;top:0;left:0;right:0;bottom:0;z-index:60;display:none;
   background:radial-gradient(120% 100% at 10% 0%,#1a1116 0%,var(--bg) 60%);
 }
 body.light #full{background:radial-gradient(120% 100% at 10% 0%,#fff1eb 0%,var(--bg) 60%)}
@@ -362,7 +362,7 @@ body.light #full{background:radial-gradient(120% 100% at 10% 0%,#fff1eb 0%,var(-
 .rotate-hint{display:none}
 @media (orientation:portrait){
   .rotate-hint{
-    display:flex;position:fixed;inset:0;z-index:200;background:var(--bg);
+    display:flex;position:fixed;top:0;left:0;right:0;bottom:0;z-index:200;background:var(--bg);
     flex-direction:column;align-items:center;justify-content:center;gap:1rem;text-align:center;padding:2rem;
   }
   .rotate-hint strong{font-size:1.1rem}
@@ -1336,7 +1336,7 @@ function updateStatusText(){
   if (!NATIVE) return '网页版刷新即最新，无需此功能';
   const remote = NATIVE.hasUpdate();
   const t = store.get('hy.pagetime', 0);
-  return '当前：' + (remote ? '远程更新版' : '内置版 v1.6.7') +
+  return '当前：' + (remote ? '远程更新版' : '内置版 v1.6.8') +
     (t ? ' · 上次更新 ' + new Date(t).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
 }
 async function resolveUpd(url){
@@ -1935,6 +1935,23 @@ document.addEventListener('keydown', e => {
   else if (e.code === 'ArrowUp') cycleSpeed();
   else if (e.code === 'Escape') closeFull();
 });
+
+/* ---------- 方向盘方控按键（由原生层 MainActivity.dispatchKeyEvent / MediaSession 转进来） ---------- */
+window.__media = function(a){
+  try {
+    if (a === 'toggle' || a === 'play' || a === 'pause') {
+      if (!S.cur) { toast('先在发现里选一期节目'); return; }
+      if (a === 'play') { if (audio.paused) togglePlay(); return; }
+      if (a === 'pause') { if (!audio.paused) togglePlay(); return; }
+      togglePlay();
+      return;
+    }
+    if (a === 'next') { if (S.cur) nextEp(); return; }
+    if (a === 'prev') { if (S.cur) prevEp(); return; }
+    if (a === 'fwd') { jump(30); return; }
+    if (a === 'back') { jump(-15); return; }
+  } catch (err) {}
+};
 
 /* ---------- 启动 ---------- */
 window.appBack = function(){
