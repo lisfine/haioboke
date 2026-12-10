@@ -484,9 +484,10 @@ function fmtDate(str){
   if (diff < 365) return (d.getMonth() + 1) + '月' + d.getDate() + '日';
   return d.getFullYear() + '年' + (d.getMonth() + 1) + '月';
 }
+let mirrorTimer = null;
 const store = {
   get(k, d){ try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
-  set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} mirrorStore(); }
 };
 
 /* ---------- 页面更新默认直链：{sha} 检查时替换为最新提交号，避开镜像缓存 ---------- */
@@ -496,6 +497,42 @@ const UPD_API = 'https://api.github.com/repos/lisfine/haioboke/commits/main';
 /* ---------- 原生外壳（APK）桥接 ---------- */
 const NATIVE = (typeof Android !== 'undefined' && Android && Android.base) ? Android : null;
 const BASE = NATIVE ? NATIVE.base() : '';
+
+/* ---------- 本地数据的第二份拷贝（防 localStorage 丢）
+   WebView 的 localStorage 按 origin 分桶，本地服务端口一变就等于换了新站，
+   订阅/历史/进度全读不到。这里把 hy.* 原样镜像到应用私有目录的一个 json，
+   启动时只补回「本地缺的键」，不覆盖本机已有数据。 ---------- */
+function hydrateStore(){
+  if (!NATIVE || !NATIVE.loadStore) return 0;
+  let raw = '';
+  try { raw = NATIVE.loadStore() || ''; } catch (e) { return 0; }
+  if (!raw) return 0;
+  let o = null;
+  try { o = JSON.parse(raw); } catch (e) { return 0; }
+  let n = 0;
+  Object.keys(o || {}).forEach(k => {
+    if (k.indexOf('hy.') !== 0) return;
+    try {
+      if (localStorage.getItem(k) === null) { localStorage.setItem(k, o[k]); n++; }
+    } catch (e) {}
+  });
+  return n;
+}
+function mirrorStore(){
+  if (!NATIVE || !NATIVE.saveStore) return;
+  clearTimeout(mirrorTimer);
+  mirrorTimer = setTimeout(() => {
+    try {
+      const o = {};
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.indexOf('hy.') === 0) o[k] = localStorage.getItem(k);
+      }
+      NATIVE.saveStore(JSON.stringify(o));
+    } catch (e) {}
+  }, 800);
+}
+hydrateStore();
 let DL = {};
 function refreshDL(){
   if (!NATIVE) return;
@@ -1270,7 +1307,7 @@ function updateStatusText(){
   if (!NATIVE) return '网页版刷新即最新，无需此功能';
   const remote = NATIVE.hasUpdate();
   const t = store.get('hy.pagetime', 0);
-  return '当前：' + (remote ? '远程更新版' : '内置版 v1.6.3') +
+  return '当前：' + (remote ? '远程更新版' : '内置版 v1.6.4') +
     (t ? ' · 上次更新 ' + new Date(t).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
 }
 async function resolveUpd(url){
