@@ -1466,6 +1466,7 @@ async function refetchAndPlay(ep, pos){
     const arr = (d.results || []).filter(x => x.kind === 'podcast-episode');
     const hit = arr.find(x => String(x.trackId) === String(ep.id));
     if (!hit || !hit.episodeUrl) { toast('这一集暂时取不到音源'); return; }
+    if (!S.cur || S.cur.id !== ep.id) return;   // 等网络这段时间用户已经换集了，别抢回来
     ep.audio = hit.episodeUrl;
     EPIDX[ep.id] = ep;
     store.set('hy.history', HISTORY);
