@@ -262,6 +262,9 @@ body.light #stage{background:radial-gradient(130% 90% at 0% 0%,#fdf3ef 0%,var(--
   width:2.7rem;height:2.7rem;border-radius:50%;display:flex;align-items:center;justify-content:center;color:var(--txt);
 }
 .bar-ctrl .pb svg{width:1.05rem;height:1.05rem}
+.bar-ctrl .pb.skip{position:relative;color:var(--sub)}
+.bar-ctrl .pb.skip svg{width:1.75rem;height:1.75rem;stroke-opacity:.55}
+.bar-ctrl .pb.skip span{position:absolute;font-size:.56rem;font-weight:600;letter-spacing:-.02em;color:var(--txt)}
 .bar-ctrl .pb.main{background:var(--accent);color:#fff;width:3rem;height:3rem}
 .bar-ctrl .pb.main svg{width:1.15rem;height:1.15rem}
 .bar-prog{flex:1 1 auto;display:flex;align-items:center;gap:.6rem;min-width:6rem}
@@ -387,14 +390,16 @@ body.light #full{background:radial-gradient(120% 100% at 10% 0%,#fff1eb 0%,var(-
       <span class="s" id="bar-sub">在「发现」里挑一期，边开边听</span>
     </div>
     <div class="bar-ctrl">
-      <button class="pb" data-act="prev" title="上一集">
-        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M18.5 5.5v13L8 12z"/><rect x="5" y="5.5" width="2.4" height="13" rx="1.2"/></svg>
+      <button class="pb skip" data-act="back15" title="快退 15 秒">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M3.6 12a8.4 8.4 0 1 0 2.5-5.95"/><path d="M3.4 4.1v4.7h4.7"/></svg>
+        <span>15</span>
       </button>
       <button class="pb main" data-act="toggle" id="bar-play" title="播放/暂停">
         <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.2l11 6.8-11 6.8z"/></svg>
       </button>
-      <button class="pb" data-act="next" title="下一集">
-        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M5.5 5.5v13L16 12z"/><rect x="16.6" y="5.5" width="2.4" height="13" rx="1.2"/></svg>
+      <button class="pb skip" data-act="fwd30" title="快进 30 秒">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M20.4 12a8.4 8.4 0 1 1-2.5-5.95"/><path d="M20.6 4.1v4.7h-4.7"/></svg>
+        <span>30</span>
       </button>
     </div>
     <div class="bar-prog">
@@ -1169,7 +1174,7 @@ function updateStatusText(){
   if (!NATIVE) return '网页版刷新即最新，无需此功能';
   const remote = NATIVE.hasUpdate();
   const t = store.get('hy.pagetime', 0);
-  return '当前：' + (remote ? '远程更新版' : '内置版 v1.5.1') +
+  return '当前：' + (remote ? '远程更新版' : '内置版 v1.5.2') +
     (t ? ' · 上次更新 ' + new Date(t).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
 }
 async function resolveUpd(url){
@@ -1376,9 +1381,7 @@ function renderFull(){
     '<div class="fp-times"><span data-cur>0:00</span><span data-dur>0:00</span></div></div>';
   h += '<div class="fp-ctrl">' +
     '<button class="cbtn" data-act="back15">−15s</button>' +
-    '<button class="cbtn" data-act="prev">' + SVG.prev + '</button>' +
     '<button class="cbtn main" data-act="toggle">' + ((S.playing && !audio.paused) ? SVG.pause : SVG.play) + '</button>' +
-    '<button class="cbtn" data-act="next">' + SVG.next + '</button>' +
     '<button class="cbtn" data-act="fwd30">+30s</button></div>';
   h += '<div class="fp-extra">' +
     '<button class="pill" data-act="speed">' + spd(S.speed) + '× 倍速</button>' +
