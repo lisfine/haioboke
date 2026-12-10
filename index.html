@@ -1400,7 +1400,8 @@ let apkMeta = null, apkBusy = false, apkErr = '';
 function apkCurCode(){ try { return Number(NATIVE.apkCode ? NATIVE.apkCode() : 0) || 0; } catch (e) { return 0; } }
 function apkNewer(){ return !!(apkMeta && Number(apkMeta.versionCode) > apkCurCode()); }
 function apkStatusText(){
-  if (!NATIVE || !NATIVE.installApk) return '网页版没有这个功能，用车机 APK 才能用';
+  if (!NATIVE) return '这是网页预览，应用内更新要在车机 APK 里点';
+  if (!NATIVE.installApk) return '页面已经是新版，但底下的原生壳还是 v' + (NATIVE.version ? NATIVE.version() : '?') + '，没有自更新能力；手动装一次 v1.8.0 及以后的包就好了';
   if (apkBusy) return '正在检查…（要连网）';
   if (apkErr) return apkErr;
   if (apkMeta) {
