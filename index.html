@@ -111,9 +111,12 @@ body.light #stage{background:radial-gradient(130% 90% at 0% 0%,#fdf3ef 0%,var(--
 }
 .rail-nav svg{width:.8rem;height:.8rem}
 .rail-body{
-  display:flex;gap:.9rem;overflow-x:auto;padding:.15rem 1.6rem .5rem;
+  display:flex;overflow-x:auto;padding:.15rem 1.6rem .5rem;
   scroll-snap-type:x proximity;scroll-behavior:smooth;
 }
+/* 车机内核是 Chrome 66，flex 的 gap 要到 84 才支持，用 margin 兜底，否则封面全挤在一起 */
+.rail-body>*{margin-right:.9rem}
+.rail-body>*:last-child{margin-right:0}
 .rail-body::-webkit-scrollbar{height:0}
 
 .card{flex:0 0 auto;width:var(--card);text-align:left;scroll-snap-align:start;transition:transform .15s}
